@@ -58,7 +58,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a3</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a4</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -384,8 +384,7 @@ function empMonth(){
     cal.innerHTML=`<b>${mk}</b>`+cells+`<div style="display:flex;flex-wrap:wrap;gap:12px;font-size:11px;padding-top:6px">${sw("#DCFCE7","#166534","On time")}${sw("#FEF3C7","#92400E","Late")}${sw("#FEE2E2","#991B1B","Absent")}${sw("#EEF2F0","#C3CBC8","Off")}</div>`;
     sum.innerHTML=`<div class="row" style="justify-content:space-between"><span class="muted">On time</span><b>${present-late}</b></div>
       <div class="row" style="justify-content:space-between"><span class="muted">Late</span><b>${late}</b></div>
-      <div class="row" style="justify-content:space-between"><span class="muted">Absent</span><b>${absent}</b></div>
-      <div class="row" style="justify-content:space-between"><span class="muted">Total hours</span><b>${Math.floor(worked/3600000)}h ${Math.round(worked%3600000/60000)}m</b></div>`;
+      <div class="row" style="justify-content:space-between"><span class="muted">Absent</span><b>${absent}</b></div>`;
   }));
 }
 
