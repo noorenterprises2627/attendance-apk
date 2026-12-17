@@ -59,7 +59,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a7</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a8</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -198,7 +198,7 @@ async function addPerson(username,pass,name,role){
 
 /* ================= EMPLOYEE ================= */
 let camStream=null, lastHit=0, camGen=0, scanBusy=false, scanLock=false, scanGenN=0;
-function stopCam(){camGen++;scanGenN++;scanBusy=false;scanLock=false;document.body.classList.remove("scanning");if(window.CapNative&&window.CapNative.stopPreview){try{window.CapNative.stopPreview();}catch(e){}}const v=document.getElementById("cam");if(v){try{v.pause();}catch(e){}v.srcObject=null;}if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
+function stopCam(){camGen++;scanBusy=false;scanLock=false;const v=document.getElementById("cam");if(v){try{v.pause();}catch(e){}v.srcObject=null;}if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
 function empShell(active,inner){
   stopCam();
   app.innerHTML="";
@@ -210,7 +210,6 @@ function empShell(active,inner){
   wrap.append(nav);app.append(wrap);
 }
 function empScanner(){
-  if(window.CapNative&&window.CapNative.startPreview) return empScannerNative();
   const inner=$(`<div id="scanWrap">
     <video id="cam" playsinline autoplay muted></video>
     <div class="frame"><span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span><div class="scanline"></div></div>
