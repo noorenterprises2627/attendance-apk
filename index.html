@@ -59,7 +59,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a5</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a6</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -514,9 +514,11 @@ function ownerReport(){
     });
   }
   mk.onchange=load;load();
-  document.getElementById("csv").onclick=()=>{
+  document.getElementById("csv").onclick=async()=>{
     let csv="Name,Present,Late,Early,Absent,Hours\n"+CACHE.map(r=>r.join(",")).join("\n");
-    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="attendance-"+mk.value+".csv";a.click();
+    const fname="attendance-"+mk.value+".csv";
+    if(window.CapNative&&window.CapNative.saveShare){ const ok=await window.CapNative.saveShare(fname,csv); if(ok)return; }
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=fname;a.click();
   };
 }
 function ownerPeople(){
