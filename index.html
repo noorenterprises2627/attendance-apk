@@ -59,7 +59,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a6</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a7</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -496,73 +496,43 @@ function workingDaysInMonth(m){
   return n;
 }
 function ownerReport(){
-  ownerShell("report",$(`<div class="pad col" style="gap:12px"><h1>Monthly report</h1><input id="mk" type="month" value="${dayKey().slice(0,7)}"><div id="tbl" class="card" style="overflow-x:auto"></div><button class="btn" id="csv">Download for Excel (CSV)</button></div>`));
-  const tbl=document.getElementById("tbl"),mk=document.getElementById("mk");let CACHE=[];
+  ownerShell("report",$(`<div class="pad col" style="gap:12px"><h1>Monthly report</h1><input id="mk" type="month" value="${dayKey().slice(0,7)}"><div class="muted" style="font-size:12px">Tap a name to export that employee's full month (every in/out).</div><div id="tbl" class="card" style="overflow-x:auto"></div><button class="btn" id="csv">Download summary (CSV)</button></div>`));
+  const tbl=document.getElementById("tbl"),mk=document.getElementById("mk");let CACHE=[];let RAW={};
   function load(){const m=mk.value;const workDays=workingDaysInMonth(m);
     scansRef.orderBy("ts","asc").get().then(s=>{
-      const per={};s.forEach(d=>{const t=d.data();if(!t.day||!t.day.startsWith(m))return;const u=per[t.uid]=per[t.uid]||{name:t.name,days:{}};(u.days[t.day]=u.days[t.day]||[]).push(t);});
-      CACHE=[];let html=`<table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="color:var(--muted);text-align:center"><th style="text-align:left">Name</th><th>Pres</th><th>Late</th><th>Early</th><th>Abs</th><th>Hours</th></tr>`;
-      Object.values(per).forEach(u=>{let present=0,late=0,early=0,worked=0;
+      const per={};RAW={};
+      s.forEach(d=>{const t=d.data();if(!t.day||!t.day.startsWith(m))return;const u=per[t.uid]=per[t.uid]||{name:t.name,days:{}};(u.days[t.day]=u.days[t.day]||[]).push(t);(RAW[t.uid]=RAW[t.uid]||{name:t.name,list:[]}).list.push(t);});
+      CACHE=[];let html=`<table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="color:var(--muted);text-align:center"><th style="text-align:left">Name</th><th>On&nbsp;time</th><th>Late</th><th>Left&nbsp;early</th><th>Absent</th><th>Hours</th></tr>`;
+      Object.keys(per).forEach(uid=>{const u=per[uid];let present=0,late=0,early=0,worked=0;
         Object.values(u.days).forEach(arr=>{present++;if(arr.some(x=>x.lateMin>0))late++;
           const lastOut=[...arr].reverse().find(x=>x.type==="OUT");if(lastOut&&earlyMin(lastOut.ts)>0)early++;
           for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1].type==="OUT")worked+=arr[i+1].ts-arr[i].ts;}});
+        const onTime=Math.max(0,present-late);
         const absent=Math.max(0,workDays-present);
         const hrs=Math.floor(worked/3600000)+"h "+Math.round(worked%3600000/60000)+"m";
-        html+=`<tr style="text-align:center;border-top:1px solid #EEF2F0"><td style="text-align:left;padding:8px 0">${u.name}</td><td>${present}</td><td>${late}</td><td>${early}</td><td>${absent}</td><td>${hrs}</td></tr>`;
-        CACHE.push([u.name,present,late,early,absent,hrs]);});
+        html+=`<tr style="text-align:center;border-top:1px solid #EEF2F0"><td style="text-align:left;padding:8px 0"><a class="link" data-uid="${uid}">${u.name}</a></td><td>${onTime}</td><td>${late}</td><td>${early}</td><td>${absent}</td><td>${hrs}</td></tr>`;
+        CACHE.push([u.name,onTime,late,early,absent,hrs]);});
       tbl.innerHTML=html+"</table><div class='muted' style='font-size:11px;padding-top:6px'>Working days so far: "+workDays+" (excl. weekly off & holidays)</div>"+(CACHE.length?"":"<div class='muted'>No data.</div>");
+      tbl.querySelectorAll("[data-uid]").forEach(a=>{a.onclick=()=>exportEmployee(a.getAttribute("data-uid"),m);});
     });
   }
   mk.onchange=load;load();
+  async function exportEmployee(uid,m){
+    const r=RAW[uid];if(!r)return;
+    const rows=[...r.list].sort((a,b)=>a.ts-b.ts);
+    let csv="Date,Day,In/Out,Time,GPS (m)\n";
+    const dn=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+    rows.forEach(t=>{const d=new Date(t.ts);csv+=`${t.day},${dn[d.getDay()]},${t.type},${hhmm(t.ts)},${t.distM!=null?t.distM:""}\n`;});
+    const fname=(r.name||"employee").replace(/[^a-z0-9]+/gi,"-")+"-"+m+".csv";
+    if(window.CapNative&&window.CapNative.saveShare){ const ok=await window.CapNative.saveShare(fname,csv); if(ok)return; }
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=fname;a.click();
+  }
   document.getElementById("csv").onclick=async()=>{
-    let csv="Name,Present,Late,Early,Absent,Hours\n"+CACHE.map(r=>r.join(",")).join("\n");
-    const fname="attendance-"+mk.value+".csv";
+    let csv="Name,On time,Late,Left early,Absent,Hours\n"+CACHE.map(r=>r.join(",")).join("\n");
+    const fname="attendance-summary-"+mk.value+".csv";
     if(window.CapNative&&window.CapNative.saveShare){ const ok=await window.CapNative.saveShare(fname,csv); if(ok)return; }
     const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=fname;a.click();
   };
-}
-function ownerPeople(){
-  ownerShell("people",$(`<div class="pad col" style="gap:14px"><h1>People</h1>
-    <div class="card col" style="gap:10px">
-      <b>Add a person</b>
-      <label>Name<input id="pn" placeholder="e.g. Ahmed Khan"></label>
-      <label>Username<input id="pu" placeholder="e.g. ahmed"></label>
-      <label>Password (6+ characters)<input id="pp" type="text" placeholder="give them this"></label>
-      <label>Role
-        <select id="pr"><option value="staff">Employee</option><option value="owner">Admin</option></select>
-      </label>
-      <button class="btn" id="padd">Create login</button>
-      <div id="pmsg" style="font-size:13px"></div>
-    </div>
-    <div id="plist" class="card col" style="gap:2px"></div>
-  </div>`));
-  const g=id=>document.getElementById(id);
-  g("padd").onclick=async()=>{
-    const msg=g("pmsg");msg.style.color="var(--red)";msg.textContent="";
-    g("padd").textContent="Creating…";
-    try{
-      await addPerson(g("pu").value,g("pp").value,g("pn").value.trim(),g("pr").value);
-      msg.style.color="#166534";msg.textContent="Created ✓ — tell them their username and password.";
-      g("pn").value="";g("pu").value="";g("pp").value="";
-    }catch(e){
-      const m={"auth/email-already-in-use":"That username is already taken.","auth/invalid-email":"Username can only be letters and numbers.","auth/weak-password":"Password must be at least 6 characters."}[e.code]||e.message;
-      msg.textContent=m;
-    }
-    g("padd").textContent="Create login";
-  };
-  const plist=g("plist");
-  UNSUB.push(membersRef.orderBy("createdAt","asc").onSnapshot(ms=>{
-    plist.innerHTML="";
-    ms.forEach(m=>{const d=m.data();
-      const row=$(`<div class="scan-item row" style="gap:10px;padding:10px 0">
-        <div class="col" style="flex:1"><b>${d.name}</b><span class="muted" style="font-size:12px">@${d.username||"?"} · ${d.role==="owner"?"Admin":"Employee"}</span></div>
-        ${m.id===ME?'<span class="muted" style="font-size:12px">you</span>':'<button class="btn sm ghost" data-del>Remove</button>'}
-      </div>`);
-      const del=row.querySelector("[data-del]");
-      if(del)del.onclick=()=>{if(window.confirm("Remove "+d.name+"? They will not be able to log in."))membersRef.doc(m.id).delete();};
-      plist.append(row);
-    });
-  }));
 }
 function ownerSettings(){
   ownerShell("set",$(`<div class="pad col" style="gap:14px"><h1>Settings</h1>
@@ -592,6 +562,12 @@ function ownerSettings(){
     <button class="btn" id="save">Save settings</button>
     <button class="btn ghost" onclick="logout()">Log out</button>
     <div id="smsg" class="muted" style="font-size:13px"></div>
+    <div class="card col" style="gap:10px;border:1px solid #FCA5A5">
+      <b style="color:#B91C1C">Danger zone</b>
+      <div class="muted" style="font-size:13px">Deletes ALL attendance records, photos and GPS for every employee. Cannot be undone.</div>
+      <button class="btn" id="delall" style="background:#B91C1C">Delete all attendance data</button>
+      <div id="delmsg" style="font-size:13px"></div>
+    </div>
   </div>`));
   const g=id=>document.getElementById(id);
   const S=SETTINGS||{};
@@ -610,6 +586,23 @@ function ownerSettings(){
     const qt=g("qt").value.trim();
     if(qt){await secureRef.set({token:qt});QRTOKEN=qt;}
     SETTINGS=(await shopRef.get()).data();g("smsg").textContent="Saved ✓";
+  };
+  g("delall").onclick=async()=>{
+    if(!window.confirm("Delete ALL attendance data (photos, GPS, timings) for every employee? This cannot be undone."))return;
+    const dm=g("delmsg");dm.style.color="var(--muted)";g("delall").disabled=true;
+    try{
+      let total=0;
+      while(true){
+        const snap=await scansRef.limit(300).get();
+        if(snap.empty)break;
+        const batch=db.batch();snap.forEach(d=>batch.delete(d.ref));await batch.commit();
+        total+=snap.size;dm.textContent="Deleted "+total+"…";
+        if(snap.size<300)break;
+      }
+      const ms=await membersRef.get();const mb=db.batch();ms.forEach(m=>mb.update(m.ref,{lastDay:"",lastType:""}));await mb.commit();
+      dm.style.color="#166534";dm.textContent="All attendance data deleted ("+total+" records).";
+    }catch(e){dm.style.color="var(--red)";dm.textContent="Error: "+e.message;}
+    g("delall").disabled=false;
   };
 }
 </script>
