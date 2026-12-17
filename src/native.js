@@ -1,11 +1,18 @@
-import { BarcodeScanner } from '@capacitor-mlkit/barcode-scanning';
+import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { Geolocation } from '@capacitor/geolocation';
 
 window.CapNative = {
-  async scan() {
-    try { await BarcodeScanner.requestPermissions(); } catch (e) {}
-    const { barcodes } = await BarcodeScanner.scan();
-    return (barcodes && barcodes.length) ? barcodes[0].rawValue : null;
+  async capturePhoto() {
+    const photo = await Camera.getPhoto({
+      quality: 55,
+      resultType: CameraResultType.DataUrl,
+      source: CameraSource.Camera,
+      width: 1000,
+      correctOrientation: true,
+      saveToGallery: false,
+      allowEditing: false
+    });
+    return photo.dataUrl || null;
   },
   async gps() {
     try {
