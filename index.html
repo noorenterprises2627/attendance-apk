@@ -59,7 +59,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a8</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a9</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -97,6 +97,7 @@ const shopRef = db.collection("shops").doc(SHOP);
 const membersRef = shopRef.collection("members");
 const scansRef = shopRef.collection("scans");
 const secureRef = shopRef.collection("secure").doc("qr");
+const photosRef = shopRef.collection("photos");
 let QRTOKEN = null;
 const ADMIN_USERNAME = "admin";                 // the one admin login (not secret; the password is)
 const app2 = firebase.initializeApp(FIREBASE_CONFIG, "secondary"); // used only to create staff logins
@@ -198,7 +199,7 @@ async function addPerson(username,pass,name,role){
 
 /* ================= EMPLOYEE ================= */
 let camStream=null, lastHit=0, camGen=0, scanBusy=false, scanLock=false, scanGenN=0;
-function stopCam(){camGen++;scanBusy=false;scanLock=false;const v=document.getElementById("cam");if(v){try{v.pause();}catch(e){}v.srcObject=null;}if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
+function stopCam(){camGen++;scanGenN++;scanBusy=false;scanLock=false;document.body.classList.remove("scanning");if(window.CapNative&&window.CapNative.stopPreview){try{window.CapNative.stopPreview();}catch(e){}}const v=document.getElementById("cam");if(v){try{v.pause();}catch(e){}v.srcObject=null;}if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
 function empShell(active,inner){
   stopCam();
   app.innerHTML="";
@@ -210,6 +211,7 @@ function empShell(active,inner){
   wrap.append(nav);app.append(wrap);
 }
 function empScanner(){
+  if(window.CapNative&&window.CapNative.startPreview) return empScannerNative();
   const inner=$(`<div id="scanWrap">
     <video id="cam" playsinline autoplay muted></video>
     <div class="frame"><span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span><div class="scanline"></div></div>
@@ -320,8 +322,9 @@ async function onScan(photo){
   let lateMin=0;
   if(type==="IN"&&prevType===null&&SETTINGS&&SETTINGS.openTime){const[oh,om]=SETTINGS.openTime.split(":").map(Number);const now=new Date();const open=new Date();open.setHours(oh,om,0,0);lateMin=Math.max(0,Math.round((now-open)/60000)-(SETTINGS.lateAfterMin||0));}
   try{
-    await scansRef.add({uid:ME,name:MEMBER.name,type,ts:Date.now(),day:today,lat:loc?loc.lat:null,lng:loc?loc.lng:null,acc:loc?loc.acc:null,distM:d,lateMin,photo});
-    try{await mref.update({lastDay:today,lastType:type});}catch(e){}
+    const ref=await scansRef.add({uid:ME,name:MEMBER.name,type,ts:Date.now(),day:today,lat:loc?loc.lat:null,lng:loc?loc.lng:null,acc:loc?loc.acc:null,distM:d,lateMin});
+    if(photo){ try{ await photosRef.doc(ref.id).set({photo,uid:ME,ts:Date.now()}); }catch(e){} }
+    try{await mref.update({lastDay:today,lastType:type,lastTs:Date.now()});}catch(e){}
     showToast(type,lateMin,d);
   }catch(e){ toastMsg("Save failed, try again","#B91C1C"); }
 }
@@ -418,31 +421,26 @@ function ownerShell(active,inner){
   wrap.append(nav);app.append(wrap);
 }
 function ownerLive(){
-  ownerShell("live",$(`<div class="pad col" style="gap:12px"><h1>Live now</h1><div id="pend"></div><div id="ppl" class="card col"></div></div>`));
-  const ppl=document.getElementById("ppl"),pend=document.getElementById("pend");
+  ownerShell("live",$(`<div class="pad col" style="gap:12px"><h1>Live now</h1><div id="pend"></div><div id="stats"></div><div id="ppl" class="card col"></div></div>`));
+  const ppl=document.getElementById("ppl"),pend=document.getElementById("pend"),stats=document.getElementById("stats");
   UNSUB.push(membersRef.orderBy("createdAt","asc").onSnapshot(ms=>{
-    // pending approvals
-    const penders=[];ms.forEach(m=>{if(m.data().status==="pending")penders.push({id:m.id,...m.data()});});
+    const today=dayKey();
     pend.innerHTML="";
-    penders.forEach(p=>{const c=$(`<div class="card row" style="justify-content:space-between;margin-bottom:8px;background:#FEF3C7">
-      <div class="col"><b>${p.name}</b><span class="muted" style="font-size:12px">wants to join</span></div>
-      <div class="row" style="gap:8px"><button class="btn sm" data-ok>Approve</button><button class="btn sm ghost" data-no>Remove</button></div></div>`);
-      c.querySelector("[data-ok]").onclick=()=>membersRef.doc(p.id).update({status:"active"});
-      c.querySelector("[data-no]").onclick=()=>membersRef.doc(p.id).delete();
+    ms.forEach(m=>{const p=m.data();if(p.status!=="pending")return;
+      const c=$(`<div class="card row" style="justify-content:space-between;margin-bottom:8px;background:#FEF3C7"><div class="col"><b>${p.name}</b><span class="muted" style="font-size:12px">wants to join</span></div><div class="row" style="gap:8px"><button class="btn sm" data-ok>Approve</button><button class="btn sm ghost" data-no>Remove</button></div></div>`);
+      c.querySelector("[data-ok]").onclick=()=>membersRef.doc(m.id).update({status:"active"});
+      c.querySelector("[data-no]").onclick=()=>membersRef.doc(m.id).delete();
       pend.append(c);});
-    // live status from today's scans
-    scansRef.where("day","==",dayKey()).get().then(s=>{
-      const last={};s.forEach(d=>{const t=d.data();if(!last[t.uid]||t.ts>last[t.uid].ts)last[t.uid]=t;});
-      ppl.innerHTML="";let inN=0,outN=0,absN=0;
-      ms.forEach(m=>{const mm=m.data();if(mm.status!=="active"||mm.role==="owner")return;
-        const t=last[m.id];let tag,bg,fg,sub;
-        if(!t){tag="ABSENT";bg="#FEE2E2";fg="#991B1B";sub="no tap today";absN++;}
-        else if(t.type==="IN"){tag="IN";bg="#DCFCE7";fg="#166534";sub="in since "+hhmm(t.ts);inN++;}
-        else{tag="OUT";bg="#FEF3C7";fg="#92400E";sub="out since "+hhmm(t.ts);outN++;}
-        ppl.append($(`<div class="scan-item row" style="gap:12px;padding:10px 0"><div class="col" style="flex:1"><b>${mm.name}</b><span class="muted" style="font-size:12px">${sub}</span></div><span class="tag" style="background:${bg};color:${fg}">${tag}</span></div>`));
-      });
-      ppl.insertAdjacentElement("beforebegin",$(`<div class="row" style="gap:8px;margin-bottom:4px"><div class="card center col" style="flex:1;background:var(--teal);color:#fff;padding:12px"><b style="font-size:22px">${inN}</b><span style="font-size:12px">Inside</span></div><div class="card center col" style="flex:1;padding:12px"><b style="font-size:22px;color:#92400E">${outN}</b><span class="muted" style="font-size:12px">Out</span></div><div class="card center col" style="flex:1;padding:12px"><b style="font-size:22px;color:#991B1B">${absN}</b><span class="muted" style="font-size:12px">Absent</span></div></div>`));
+    ppl.innerHTML="";let inN=0,outN=0,absN=0;
+    ms.forEach(m=>{const mm=m.data();if(mm.status!=="active"||mm.role==="owner")return;
+      const t=(mm.lastDay===today)?mm.lastType:null;
+      let tag,bg,fg,sub;
+      if(!t){tag="ABSENT";bg="#FEE2E2";fg="#991B1B";sub="no tap today";absN++;}
+      else if(t==="IN"){tag="IN";bg="#DCFCE7";fg="#166534";sub="in"+(mm.lastTs?" since "+hhmm(mm.lastTs):"");inN++;}
+      else{tag="OUT";bg="#FEF3C7";fg="#92400E";sub="out"+(mm.lastTs?" since "+hhmm(mm.lastTs):"");outN++;}
+      ppl.append($(`<div class="scan-item row" style="gap:12px;padding:10px 0"><div class="col" style="flex:1"><b>${mm.name}</b><span class="muted" style="font-size:12px">${sub}</span></div><span class="tag" style="background:${bg};color:${fg}">${tag}</span></div>`));
     });
+    stats.innerHTML=`<div class="row" style="gap:8px"><div class="card center col" style="flex:1;background:var(--teal);color:#fff;padding:12px"><b style="font-size:22px">${inN}</b><span style="font-size:12px">Inside</span></div><div class="card center col" style="flex:1;padding:12px"><b style="font-size:22px;color:#92400E">${outN}</b><span class="muted" style="font-size:12px">Out</span></div><div class="card center col" style="flex:1;padding:12px"><b style="font-size:22px;color:#991B1B">${absN}</b><span class="muted" style="font-size:12px">Absent</span></div></div>`;
   }));
 }
 function ownerDaily(){
@@ -468,7 +466,7 @@ function ownerDaily(){
           <div class="row" style="gap:10px"><span class="tag" style="background:${far?'#FEE2E2':'#E6F2EF'};color:${far?'#991B1B':'#0F766E'}">${arr.some(x=>x.distM!=null)?'GPS up to '+Math.max(...arr.map(x=>x.distM||0))+' m'+(far?' ⚑':''):'no GPS'}</span><a class="link" data-ph>View scan photos</a></div>
           <div class="col" data-photos style="gap:8px"></div>
         </div>`);
-        c.querySelector("[data-ph]").onclick=()=>{const box=c.querySelector("[data-photos]");if(box.childElementCount){box.innerHTML="";return;}arr.forEach(t=>{if(!t.photo)return;const im=new Image();im.src=t.photo;im.style.cssText="width:100%;border-radius:10px";box.append(im);box.append($(`<div class="muted" style="font-size:11px">${t.type} ${hhmm(t.ts)}${t.distM!=null?' · '+t.distM+' m':''}</div>`));});if(!box.childElementCount)box.append($(`<div class="muted" style="font-size:12px">No photos saved for this day.</div>`));};
+        c.querySelector("[data-ph]").onclick=async()=>{const box=c.querySelector("[data-photos]");if(box.childElementCount){box.innerHTML="";return;}box.innerHTML='<div class="muted" style="font-size:12px">Loading photos…</div>';const out=[];for(const t of arr){try{const pd=await photosRef.doc(t.id).get();if(pd.exists&&pd.data().photo)out.push({t,photo:pd.data().photo});}catch(e){}}box.innerHTML="";if(!out.length){box.append($(`<div class="muted" style="font-size:12px">No photos saved for this day.</div>`));return;}out.forEach(({t,photo})=>{const im=new Image();im.src=photo;im.style.cssText="width:100%;border-radius:10px";box.append(im);box.append($(`<div class="muted" style="font-size:11px">${t.type} ${hhmm(t.ts)}${t.distM!=null?' · '+t.distM+' m':''}</div>`));});};
         rows.append(c);
       });
     });
@@ -591,12 +589,14 @@ function ownerSettings(){
     const dm=g("delmsg");dm.style.color="var(--muted)";g("delall").disabled=true;
     try{
       let total=0;
-      while(true){
-        const snap=await scansRef.limit(300).get();
-        if(snap.empty)break;
-        const batch=db.batch();snap.forEach(d=>batch.delete(d.ref));await batch.commit();
-        total+=snap.size;dm.textContent="Deleted "+total+"…";
-        if(snap.size<300)break;
+      for(const col of [scansRef,photosRef]){
+        while(true){
+          const snap=await col.limit(300).get();
+          if(snap.empty)break;
+          const batch=db.batch();snap.forEach(d=>batch.delete(d.ref));await batch.commit();
+          total+=snap.size;dm.textContent="Deleting… "+total;
+          if(snap.size<300)break;
+        }
       }
       const ms=await membersRef.get();const mb=db.batch();ms.forEach(m=>mb.update(m.ref,{lastDay:"",lastType:""}));await mb.commit();
       dm.style.color="#166534";dm.textContent="All attendance data deleted ("+total+" records).";
