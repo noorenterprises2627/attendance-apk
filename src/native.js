@@ -21,4 +21,4 @@ window.CapNative = {
       return { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: Math.round(pos.coords.accuracy || 0) };
     } catch (e) { return null; }
   }
-};
+};.github/workflows/build.yml)
