@@ -1,10 +1,17 @@
 import { CameraPreview } from '@capacitor-community/camera-preview';
+import { Camera } from '@capacitor/camera';
 import { Geolocation } from '@capacitor/geolocation';
 
 let previewOn = false;
 
+async function ensurePerms() {
+  try { await Camera.requestPermissions({ permissions: ['camera'] }); } catch (e) {}
+  try { await Geolocation.requestPermissions(); } catch (e) {}
+}
+
 window.CapNative = {
   async startPreview() {
+    await ensurePerms();
     try {
       await CameraPreview.start({
         position: 'rear',
