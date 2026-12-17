@@ -1,18 +1,32 @@
-import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
+import { CameraPreview } from '@capacitor-community/camera-preview';
 import { Geolocation } from '@capacitor/geolocation';
 
+let previewOn = false;
+
 window.CapNative = {
-  async capturePhoto() {
-    const photo = await Camera.getPhoto({
-      quality: 55,
-      resultType: CameraResultType.DataUrl,
-      source: CameraSource.Camera,
-      width: 1000,
-      correctOrientation: true,
-      saveToGallery: false,
-      allowEditing: false
-    });
-    return photo.dataUrl || null;
+  async startPreview() {
+    try {
+      await CameraPreview.start({
+        position: 'rear',
+        toBack: true,
+        disableAudio: true,
+        lockAndroidOrientation: true,
+        storeToFile: false
+      });
+      previewOn = true;
+      return true;
+    } catch (e) { previewOn = false; return false; }
+  },
+  async sample() {
+    try {
+      const r = await CameraPreview.captureSample({ quality: 60 });
+      return 'data:image/jpeg;base64,' + r.value;
+    } catch (e) { return null; }
+  },
+  async stopPreview() {
+    if (!previewOn) return;
+    try { await CameraPreview.stop(); } catch (e) {}
+    previewOn = false;
   },
   async gps() {
     try {
