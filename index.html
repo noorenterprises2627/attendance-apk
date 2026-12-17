@@ -13,6 +13,8 @@
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
   #app{max-width:480px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+  body.scanning,body.scanning #app{background:transparent!important}
+  body.scanning .scanfill{background:transparent!important}
   button{font:inherit;cursor:pointer}
   .btn{height:52px;border-radius:12px;border:none;background:var(--teal);color:#fff;font-weight:700;font-size:16px;width:100%}
   .btn.ghost{background:#fff;color:var(--teal);border:2px solid var(--teal)}
@@ -56,7 +58,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a2</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a3</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -192,8 +194,8 @@ async function addPerson(username,pass,name,role){
 }
 
 /* ================= EMPLOYEE ================= */
-let camStream=null, lastHit=0, camGen=0, scanBusy=false, scanLock=false;
-function stopCam(){camGen++;scanBusy=false;const v=document.getElementById("cam");if(v){try{v.pause();}catch(e){}v.srcObject=null;}if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
+let camStream=null, lastHit=0, camGen=0, scanBusy=false, scanLock=false, scanGenN=0;
+function stopCam(){camGen++;scanGenN++;scanBusy=false;scanLock=false;document.body.classList.remove("scanning");if(window.CapNative&&window.CapNative.stopPreview){try{window.CapNative.stopPreview();}catch(e){}}const v=document.getElementById("cam");if(v){try{v.pause();}catch(e){}v.srcObject=null;}if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
 function empShell(active,inner){
   stopCam();
   app.innerHTML="";
@@ -205,7 +207,7 @@ function empShell(active,inner){
   wrap.append(nav);app.append(wrap);
 }
 function empScanner(){
-  if(window.CapNative&&window.CapNative.capturePhoto) return empScannerNative();
+  if(window.CapNative&&window.CapNative.startPreview) return empScannerNative();
   const inner=$(`<div id="scanWrap">
     <video id="cam" playsinline autoplay muted></video>
     <div class="frame"><span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span><div class="scanline"></div></div>
@@ -227,31 +229,42 @@ async function decodeFromDataUrl(dataUrl){
   return {code:code?code.data:null,photo};
 }
 function empScannerNative(){
-  const inner=$(`<div class="col center" style="flex:1;gap:22px;padding:28px;text-align:center">
-    <h1>Scan to mark</h1>
-    <p class="muted" style="margin:0">Point the camera at the shop QR and capture.</p>
-    <button class="btn" id="scanBtn" style="max-width:260px">Open camera</button>
-    <div id="sMsg" style="font-size:13px;color:var(--muted)"></div>
+  const inner=$(`<div class="scanfill col" style="flex:1;position:relative;overflow:hidden">
+    <div class="frame"><span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span><div class="scanline"></div></div>
+    <div style="position:absolute;top:16px;left:16px;right:16px;text-align:center;color:#fff;font-weight:600;text-shadow:0 1px 4px #000">Point at the shop QR</div>
+    <div id="sMsg" style="position:absolute;bottom:16px;left:16px;right:16px;text-align:center;color:#fff;font-size:13px;text-shadow:0 1px 4px #000">Starting camera…</div>
   </div>`);
   empShell("scan",inner);
-  const btn=document.getElementById("scanBtn"), msg=document.getElementById("sMsg");
-  let busy=false;
-  async function go(){
-    if(busy)return;busy=true;
-    msg.style.color="var(--muted)";msg.textContent="Opening camera…";
-    let dataUrl=null;
-    try{ dataUrl=await window.CapNative.capturePhoto(); }catch(e){ msg.textContent="Camera closed. Tap to try again."; busy=false; return; }
-    if(!dataUrl){ msg.textContent="No photo. Tap to try again."; busy=false; return; }
-    msg.textContent="Reading QR…";
-    const {code,photo}=await decodeFromDataUrl(dataUrl);
-    if(!QRTOKEN){ msg.style.color="var(--red)";msg.textContent="Owner must set the QR text in Settings."; busy=false; return; }
-    if(!code){ msg.style.color="var(--red)";msg.textContent="No QR found. Aim at the code and tap again."; busy=false; return; }
-    if(code!==QRTOKEN){ msg.style.color="var(--red)";msg.textContent="That's not the shop QR."; busy=false; return; }
-    msg.textContent="Marking…";
-    await onScan(photo);
-  }
-  btn.onclick=go;
-  setTimeout(go,200); // open the camera straight away
+  startNativeScan();
+}
+async function startNativeScan(){
+  const myGen=++scanGenN;
+  document.body.classList.add("scanning");
+  const msg=document.getElementById("sMsg");
+  let ok=false;
+  try{ ok=await window.CapNative.startPreview(); }catch(e){ ok=false; }
+  if(myGen!==scanGenN){ try{await window.CapNative.stopPreview();}catch(e){} document.body.classList.remove("scanning"); return; }
+  if(!ok){ if(msg)msg.textContent="Allow camera access to scan."; document.body.classList.remove("scanning"); return; }
+  if(msg)msg.textContent="Point at the shop QR";
+  (async function loop(){
+    while(myGen===scanGenN){
+      const dataUrl=await window.CapNative.sample();
+      if(myGen!==scanGenN) break;
+      if(dataUrl){
+        const {code,photo}=await decodeFromDataUrl(dataUrl);
+        if(myGen!==scanGenN) break;
+        if(code && QRTOKEN && code===QRTOKEN){
+          scanGenN++;                              // lock: one detection only
+          try{ await window.CapNative.stopPreview(); }catch(e){}
+          document.body.classList.remove("scanning");
+          if(msg)msg.textContent="Marking…";
+          await onScan(photo);
+          return;
+        }
+      }
+      await new Promise(r=>setTimeout(r,450));
+    }
+  })();
 }
 async function startCam(){
   const myGen=++camGen;                 // this run's id; stopCam()/a newer run invalidates it
@@ -367,8 +380,9 @@ function empMonth(){
       cells+=`<div style="height:38px;border-radius:9px;background:${bg};color:${fg};display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600">${day}</div>`;
     }
     cells+="</div>";
-    cal.innerHTML=`<b>${mk}</b>`+cells+`<div style="display:flex;flex-wrap:wrap;gap:10px;font-size:11px;padding-top:4px"><span>■ <b style="color:#166534">Present</b></span><span>■ <b style="color:#92400E">Late</b></span><span>■ <b style="color:#991B1B">Absent</b></span><span>■ <b style="color:#9aa">Off</b></span></div>`;
-    sum.innerHTML=`<div class="row" style="justify-content:space-between"><span class="muted">Present</span><b>${present}</b></div>
+    const sw=(bg,bd,label)=>`<span style="display:inline-flex;align-items:center;gap:5px"><span style="width:13px;height:13px;border-radius:3px;background:${bg};border:1px solid ${bd}"></span>${label}</span>`;
+    cal.innerHTML=`<b>${mk}</b>`+cells+`<div style="display:flex;flex-wrap:wrap;gap:12px;font-size:11px;padding-top:6px">${sw("#DCFCE7","#166534","On time")}${sw("#FEF3C7","#92400E","Late")}${sw("#FEE2E2","#991B1B","Absent")}${sw("#EEF2F0","#C3CBC8","Off")}</div>`;
+    sum.innerHTML=`<div class="row" style="justify-content:space-between"><span class="muted">On time</span><b>${present-late}</b></div>
       <div class="row" style="justify-content:space-between"><span class="muted">Late</span><b>${late}</b></div>
       <div class="row" style="justify-content:space-between"><span class="muted">Absent</span><b>${absent}</b></div>
       <div class="row" style="justify-content:space-between"><span class="muted">Total hours</span><b>${Math.floor(worked/3600000)}h ${Math.round(worked%3600000/60000)}m</b></div>`;
