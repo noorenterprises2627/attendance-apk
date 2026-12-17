@@ -12,7 +12,7 @@
   :root{--teal:#0F766E;--teal-d:#0B3D38;--bg:#F4F6F5;--ink:#14201D;--muted:#4B5B57;--line:#E2E8E6;--green:#16A34A;--red:#991B1B;--amber:#92400E}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
   body{margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink)}
-  #app{max-width:480px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column}
+  #app{max-width:480px;margin:0 auto;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
   button{font:inherit;cursor:pointer}
   .btn{height:52px;border-radius:12px;border:none;background:var(--teal);color:#fff;font-weight:700;font-size:16px;width:100%}
   .btn.ghost{background:#fff;color:var(--teal);border:2px solid var(--teal)}
@@ -56,7 +56,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a1</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a2</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -101,11 +101,12 @@ const auth2 = app2.auth();
 
 const $ = (h)=>{const d=document.createElement("div");d.innerHTML=h.trim();return d.firstChild;};
 const app = document.getElementById("app");
-let ME=null, MEMBER=null, SETTINGS=null, UNSUB=[];
+let ME=null, MEMBER=null, SETTINGS=null, UNSUB=[], loginError="";
 const dayKey=(d=new Date())=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
 const hhmm=(ts)=>{const d=ts&&ts.toDate?ts.toDate():new Date(ts);let h=d.getHours(),m=d.getMinutes(),ap=h>=12?"PM":"AM";h=h%12||12;return h+":"+String(m).padStart(2,"0")+" "+ap;};
 function clearSubs(){UNSUB.forEach(u=>{try{u()}catch(e){}});UNSUB=[];}
 function fmtMin(m){return m>=60?(Math.floor(m/60)+"h "+(m%60)+"m"):(m+"m");}
+function earlyMin(ts){if(!SETTINGS||!SETTINGS.closeTime)return 0;const p=SETTINGS.closeTime.split(":").map(Number);const d=(ts&&ts.toDate)?ts.toDate():new Date(ts);const close=new Date(d);close.setHours(p[0],p[1],0,0);const m=Math.round((close-d)/60000);return m>0?m:0;}
 
 /* ---------- distance (metres) ---------- */
 function distM(a,b,c,d){const R=6371000,t=Math.PI/180,x=(c-a)*t,y=(d-b)*t,q=Math.sin(x/2)**2+Math.cos(a*t)*Math.cos(c*t)*Math.sin(y/2)**2;return Math.round(R*2*Math.atan2(Math.sqrt(q),Math.sqrt(1-q)));}
@@ -117,6 +118,9 @@ auth.onAuthStateChanged(async u=>{
   if(MEMB_UNSUB){MEMB_UNSUB();MEMB_UNSUB=null;}
   if(!u){ME=null;MEMBER=null;clearSubs();return loginScreen();}
   ME=u.uid;
+  const isAdminEmail=(u.email===ADMIN_USERNAME+USER_DOMAIN);
+  let mdoc=null;try{mdoc=await membersRef.doc(ME).get();}catch(e){}
+  if((!mdoc||!mdoc.exists)&&!isAdminEmail){loginError="Incorrect or removed login. Ask the owner.";await auth.signOut();return;}
   if(!SETTINGS){try{const s=await shopRef.get();SETTINGS=s.exists?s.data():null;}catch(e){SETTINGS=null;}}
   MEMB_UNSUB=membersRef.doc(ME).onSnapshot(async snap=>{
     MEMBER=snap.exists?snap.data():null;
@@ -148,6 +152,7 @@ function loginScreen(){
     <div id="msg" style="color:var(--red);font-size:13px"></div>
   </div>`);
   app.append(v);
+  if(loginError){v.querySelector("#msg").textContent=loginError;loginError="";}
   v.querySelector("#go").onclick=async()=>{
     const uname=v.querySelector("#em").value.trim().toLowerCase().replace(/\\s+/g,""), pass=v.querySelector("#pw").value;
     const msg=v.querySelector("#msg");
@@ -192,15 +197,15 @@ function stopCam(){camGen++;scanBusy=false;const v=document.getElementById("cam"
 function empShell(active,inner){
   stopCam();
   app.innerHTML="";
-  const wrap=$(`<div class="col" style="flex:1"></div>`);
-  wrap.append(inner);
+  const wrap=$(`<div class="col" style="flex:1;overflow:hidden"></div>`);
+  const scroll=$(`<div class="col" style="flex:1;overflow-y:auto"></div>`);scroll.append(inner);wrap.append(scroll);
   const tabs=[["scan","Scan"],["today","Today"],["month","My month"]];
   const nav=$(`<nav></nav>`);
   tabs.forEach(([k,l])=>{const a=$(`<a class="${k===active?'on':''}">${l}</a>`);a.onclick=()=>({scan:empScanner,today:empToday,month:empMonth}[k])();nav.append(a);});
   wrap.append(nav);app.append(wrap);
 }
 function empScanner(){
-  if(window.CapNative&&window.CapNative.scan) return empScannerNative();
+  if(window.CapNative&&window.CapNative.capturePhoto) return empScannerNative();
   const inner=$(`<div id="scanWrap">
     <video id="cam" playsinline autoplay muted></video>
     <div class="frame"><span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span><div class="scanline"></div></div>
@@ -210,25 +215,43 @@ function empScanner(){
   empShell("scan",inner);
   startCam();
 }
+async function decodeFromDataUrl(dataUrl){
+  const img=new Image();
+  try{ await new Promise((res,rej)=>{img.onload=res;img.onerror=rej;img.src=dataUrl;}); }catch(e){ return {code:null,photo:null}; }
+  const c=document.getElementById("snap"),cx=c.getContext("2d",{willReadFrequently:true});
+  let w=img.width,h=img.height;const max=1000;if(w>max){h=Math.round(h*max/w);w=max;}
+  c.width=w;c.height=h;cx.drawImage(img,0,0,w,h);
+  let code=null;try{const id=cx.getImageData(0,0,w,h);code=jsQR(id.data,id.width,id.height);}catch(e){}
+  const sw=360,sh=Math.round(img.height/img.width*360)||480;c.width=sw;c.height=sh;cx.drawImage(img,0,0,sw,sh);
+  const photo=c.toDataURL("image/jpeg",0.5);
+  return {code:code?code.data:null,photo};
+}
 function empScannerNative(){
   const inner=$(`<div class="col center" style="flex:1;gap:22px;padding:28px;text-align:center">
-    <h1>Ready to scan</h1>
-    <p class="muted" style="margin:0">Tap below, then point at the shop QR.</p>
-    <button class="btn" id="scanBtn" style="max-width:260px">Scan QR</button>
+    <h1>Scan to mark</h1>
+    <p class="muted" style="margin:0">Point the camera at the shop QR and capture.</p>
+    <button class="btn" id="scanBtn" style="max-width:260px">Open camera</button>
     <div id="sMsg" style="font-size:13px;color:var(--muted)"></div>
   </div>`);
   empShell("scan",inner);
   const btn=document.getElementById("scanBtn"), msg=document.getElementById("sMsg");
-  btn.onclick=async()=>{
-    msg.style.color="var(--muted)";msg.textContent="Opening scanner…";
-    let code=null;
-    try{ code=await window.CapNative.scan(); }catch(e){ msg.textContent="Scanner closed."; return; }
-    if(!code){ msg.textContent="No QR read. Try again."; return; }
-    if(!QRTOKEN){ msg.style.color="var(--red)";msg.textContent="Owner must set the QR text in Settings."; return; }
-    if(code!==QRTOKEN){ msg.style.color="var(--red)";msg.textContent="That's not the shop QR."; return; }
+  let busy=false;
+  async function go(){
+    if(busy)return;busy=true;
+    msg.style.color="var(--muted)";msg.textContent="Opening camera…";
+    let dataUrl=null;
+    try{ dataUrl=await window.CapNative.capturePhoto(); }catch(e){ msg.textContent="Camera closed. Tap to try again."; busy=false; return; }
+    if(!dataUrl){ msg.textContent="No photo. Tap to try again."; busy=false; return; }
+    msg.textContent="Reading QR…";
+    const {code,photo}=await decodeFromDataUrl(dataUrl);
+    if(!QRTOKEN){ msg.style.color="var(--red)";msg.textContent="Owner must set the QR text in Settings."; busy=false; return; }
+    if(!code){ msg.style.color="var(--red)";msg.textContent="No QR found. Aim at the code and tap again."; busy=false; return; }
+    if(code!==QRTOKEN){ msg.style.color="var(--red)";msg.textContent="That's not the shop QR."; busy=false; return; }
     msg.textContent="Marking…";
-    await onScan(null);
-  };
+    await onScan(photo);
+  }
+  btn.onclick=go;
+  setTimeout(go,200); // open the camera straight away
 }
 async function startCam(){
   const myGen=++camGen;                 // this run's id; stopCam()/a newer run invalidates it
@@ -315,19 +338,40 @@ function empToday(){
   }));
 }
 function empMonth(){
-  empShell("month",$(`<div class="pad col" style="gap:12px;overflow:auto"><h1>My month</h1><div id="sum" class="card col" style="gap:8px"></div><button class="btn ghost" onclick="logout()">Log out</button></div>`));
-  const sum=document.getElementById("sum");
+  empShell("month",$(`<div class="pad col" style="gap:12px"><h1>My month</h1>
+    <div id="cal" class="card col" style="gap:8px"></div>
+    <div id="sum" class="card col" style="gap:6px"></div>
+    <button class="btn ghost" onclick="logout()">Log out</button></div>`));
+  const cal=document.getElementById("cal"),sum=document.getElementById("sum");
   const mk=dayKey().slice(0,7);
   UNSUB.push(scansRef.where("uid","==",ME).onSnapshot(s=>{
-    const days={};let worked=0;const all=[];s.forEach(doc=>all.push(doc.data()));all.sort((a,b)=>a.ts-b.ts);
+    const days={};const all=[];s.forEach(doc=>all.push(doc.data()));all.sort((a,b)=>a.ts-b.ts);
     all.forEach(t=>{if(!t.day||!t.day.startsWith(mk))return;(days[t.day]=days[t.day]||[]).push(t);});
-    let present=0,late=0;
-    Object.values(days).forEach(arr=>{present++;if(arr.some(x=>x.lateMin>0))late++;
-      for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1]&&arr[i+1].type==="OUT")worked+=arr[i+1].ts-arr[i].ts;}});
-    sum.innerHTML=`<div class="row" style="justify-content:space-between"><span class="muted">Days present</span><b>${present}</b></div>
-      <div class="row" style="justify-content:space-between"><span class="muted">Late days</span><b>${late}</b></div>
-      <div class="row" style="justify-content:space-between"><span class="muted">Total hours</span><b>${Math.floor(worked/3600000)}h ${Math.round(worked%3600000/60000)}m</b></div>
-      <div class="muted" style="font-size:12px">Month ${mk}</div>`;
+    const S=SETTINGS||{};const offMap={sun:0,mon:1,tue:2,wed:3,thu:4,fri:5,sat:6};
+    const off=offMap[(S.weeklyOff||"Sun").slice(0,3).toLowerCase()];const hols=new Set(S.holidays||[]);
+    const parts=mk.split("-");const y=+parts[0],m=+parts[1];
+    const today=new Date();today.setHours(0,0,0,0);
+    const first=new Date(y,m-1,1);const startPad=(first.getDay()+6)%7;
+    let present=0,late=0,absent=0,worked=0;
+    let cells='<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;text-align:center;font-size:11px;color:var(--muted);font-weight:600"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>';
+    cells+='<div style="display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px">';
+    for(let i=0;i<startPad;i++)cells+="<div></div>";
+    for(let day=1;day<=31;day++){const d=new Date(y,m-1,day);if(d.getMonth()!==m-1)break;
+      const key=y+"-"+String(m).padStart(2,"0")+"-"+String(day).padStart(2,"0");
+      const arr=days[key];const isOff=(d.getDay()===off)||hols.has(key);
+      let bg="transparent",fg="var(--muted)";
+      if(arr){const isLate=arr.some(x=>x.lateMin>0);present++;if(isLate){bg="#FEF3C7";fg="#92400E";late++;}else{bg="#DCFCE7";fg="#166534";}
+        for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1]&&arr[i+1].type==="OUT")worked+=arr[i+1].ts-arr[i].ts;}}
+      else if(!isOff&&d<=today){bg="#FEE2E2";fg="#991B1B";absent++;}
+      else if(isOff){bg="#EEF2F0";fg="#9aa";}
+      cells+=`<div style="height:38px;border-radius:9px;background:${bg};color:${fg};display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600">${day}</div>`;
+    }
+    cells+="</div>";
+    cal.innerHTML=`<b>${mk}</b>`+cells+`<div style="display:flex;flex-wrap:wrap;gap:10px;font-size:11px;padding-top:4px"><span>■ <b style="color:#166534">Present</b></span><span>■ <b style="color:#92400E">Late</b></span><span>■ <b style="color:#991B1B">Absent</b></span><span>■ <b style="color:#9aa">Off</b></span></div>`;
+    sum.innerHTML=`<div class="row" style="justify-content:space-between"><span class="muted">Present</span><b>${present}</b></div>
+      <div class="row" style="justify-content:space-between"><span class="muted">Late</span><b>${late}</b></div>
+      <div class="row" style="justify-content:space-between"><span class="muted">Absent</span><b>${absent}</b></div>
+      <div class="row" style="justify-content:space-between"><span class="muted">Total hours</span><b>${Math.floor(worked/3600000)}h ${Math.round(worked%3600000/60000)}m</b></div>`;
   }));
 }
 
@@ -384,7 +428,7 @@ function ownerDaily(){
         const firstIn=arr.find(x=>x.type==="IN");
         const lastOut=[...arr].reverse().find(x=>x.type==="OUT");
         const arrTxt=firstIn?("Arrived "+hhmm(firstIn.ts)+(firstIn.lateMin>0?" · late "+fmtMin(firstIn.lateMin):"")):"No IN today";
-        const outTxt=lastOut?(" · Last out "+hhmm(lastOut.ts)):"";
+        const em=lastOut?earlyMin(lastOut.ts):0;const outTxt=lastOut?(" · Last out "+hhmm(lastOut.ts)+(em>0?" · left early "+fmtMin(em):"")):"";
         const c=$(`<div class="card col" style="gap:8px">
           <div class="row" style="justify-content:space-between"><b>${arr[0].name}</b><b>${Math.floor(worked/3600000)}h ${Math.round(worked%3600000/60000)}m</b></div>
           <span class="muted" style="font-size:12px">${arrTxt}${outTxt}</span>
@@ -421,24 +465,24 @@ function workingDaysInMonth(m){
 function ownerReport(){
   ownerShell("report",$(`<div class="pad col" style="gap:12px"><h1>Monthly report</h1><input id="mk" type="month" value="${dayKey().slice(0,7)}"><div id="tbl" class="card" style="overflow-x:auto"></div><button class="btn" id="csv">Download for Excel (CSV)</button></div>`));
   const tbl=document.getElementById("tbl"),mk=document.getElementById("mk");let CACHE=[];
-  function load(){const m=mk.value;const workDays=workingDaysInMonth(m);const halfLimit=(SETTINGS&&SETTINGS.halfDayUnderHours?SETTINGS.halfDayUnderHours:5)*3600000;
+  function load(){const m=mk.value;const workDays=workingDaysInMonth(m);
     scansRef.orderBy("ts","asc").get().then(s=>{
       const per={};s.forEach(d=>{const t=d.data();if(!t.day||!t.day.startsWith(m))return;const u=per[t.uid]=per[t.uid]||{name:t.name,days:{}};(u.days[t.day]=u.days[t.day]||[]).push(t);});
-      CACHE=[];let html=`<table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="color:var(--muted);text-align:center"><th style="text-align:left">Name</th><th>Pres</th><th>Late</th><th>Half</th><th>Abs</th><th>Hours</th></tr>`;
-      Object.values(per).forEach(u=>{let present=0,late=0,half=0,worked=0;
+      CACHE=[];let html=`<table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="color:var(--muted);text-align:center"><th style="text-align:left">Name</th><th>Pres</th><th>Late</th><th>Early</th><th>Abs</th><th>Hours</th></tr>`;
+      Object.values(per).forEach(u=>{let present=0,late=0,early=0,worked=0;
         Object.values(u.days).forEach(arr=>{present++;if(arr.some(x=>x.lateMin>0))late++;
-          let w=0;for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1].type==="OUT")w+=arr[i+1].ts-arr[i].ts;}
-          worked+=w;if(w>0&&w<halfLimit)half++;});
+          const lastOut=[...arr].reverse().find(x=>x.type==="OUT");if(lastOut&&earlyMin(lastOut.ts)>0)early++;
+          for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1].type==="OUT")worked+=arr[i+1].ts-arr[i].ts;}});
         const absent=Math.max(0,workDays-present);
         const hrs=Math.floor(worked/3600000)+"h "+Math.round(worked%3600000/60000)+"m";
-        html+=`<tr style="text-align:center;border-top:1px solid #EEF2F0"><td style="text-align:left;padding:8px 0">${u.name}</td><td>${present}</td><td>${late}</td><td>${half}</td><td>${absent}</td><td>${hrs}</td></tr>`;
-        CACHE.push([u.name,present,late,half,absent,hrs]);});
+        html+=`<tr style="text-align:center;border-top:1px solid #EEF2F0"><td style="text-align:left;padding:8px 0">${u.name}</td><td>${present}</td><td>${late}</td><td>${early}</td><td>${absent}</td><td>${hrs}</td></tr>`;
+        CACHE.push([u.name,present,late,early,absent,hrs]);});
       tbl.innerHTML=html+"</table><div class='muted' style='font-size:11px;padding-top:6px'>Working days so far: "+workDays+" (excl. weekly off & holidays)</div>"+(CACHE.length?"":"<div class='muted'>No data.</div>");
     });
   }
   mk.onchange=load;load();
   document.getElementById("csv").onclick=()=>{
-    let csv="Name,Present,Late,Half,Absent,Hours\n"+CACHE.map(r=>r.join(",")).join("\n");
+    let csv="Name,Present,Late,Early,Absent,Hours\n"+CACHE.map(r=>r.join(",")).join("\n");
     const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download="attendance-"+mk.value+".csv";a.click();
   };
 }
@@ -490,7 +534,7 @@ function ownerSettings(){
     <div class="card col" style="gap:12px">
       <label>Shop name<input id="snm"></label>
       <div class="row" style="gap:10px"><label style="flex:1">Opens<input id="ot"></label><label style="flex:1">Closes<input id="ct"></label></div>
-      <div class="row" style="gap:10px"><label style="flex:1">Late after (min)<input id="la" type="number"></label><label style="flex:1">Half day under (hrs)<input id="hd" type="number"></label></div>
+      <label>Late after (min)<input id="la" type="number"></label>
       <label>Weekly off<input id="wo"></label>
     </div>
     <div class="card col" style="gap:10px">
@@ -517,7 +561,7 @@ function ownerSettings(){
   const g=id=>document.getElementById(id);
   const S=SETTINGS||{};
   g("snm").value=S.name||"";g("ot").value=S.openTime||"10:00";g("ct").value=S.closeTime||"21:00";
-  g("la").value=S.lateAfterMin??10;g("hd").value=S.halfDayUnderHours??5;g("wo").value=S.weeklyOff||"Sun";g("rad").value=S.radiusM??500;
+  g("la").value=S.lateAfterMin??10;g("wo").value=S.weeklyOff||"Sun";g("rad").value=S.radiusM??500;
   let loc={lat:S.lat,lng:S.lng};
   if(S.lat!=null)g("locTxt").textContent="Set ✓ ("+S.lat.toFixed(5)+", "+S.lng.toFixed(5)+")";
   secureRef.get().then(q=>{g("qt").value=q.exists?(q.data().token||""):"";}).catch(()=>{});
@@ -527,7 +571,7 @@ function ownerSettings(){
   g("addHol").onclick=()=>{const d=g("hol").value;if(d&&!holidays.includes(d)){holidays.push(d);drawHol();}};
   g("setLoc").onclick=async()=>{g("setLoc").textContent="Getting location…";const p=await gps();if(p){loc={lat:p.lat,lng:p.lng};g("locTxt").textContent="Set ✓ (accuracy "+p.acc+" m)";}g("setLoc").textContent="Set to my current location";};
   g("save").onclick=async()=>{
-    await shopRef.set({name:g("snm").value.trim(),openTime:g("ot").value.trim(),closeTime:g("ct").value.trim(),lateAfterMin:+g("la").value,halfDayUnderHours:+g("hd").value,weeklyOff:g("wo").value.trim(),radiusM:+g("rad").value,lat:loc.lat,lng:loc.lng,holidays:holidays},{merge:true});
+    await shopRef.set({name:g("snm").value.trim(),openTime:g("ot").value.trim(),closeTime:g("ct").value.trim(),lateAfterMin:+g("la").value,weeklyOff:g("wo").value.trim(),radiusM:+g("rad").value,lat:loc.lat,lng:loc.lng,holidays:holidays},{merge:true});
     const qt=g("qt").value.trim();
     if(qt){await secureRef.set({token:qt});QRTOKEN=qt;}
     SETTINGS=(await shopRef.get()).data();g("smsg").textContent="Saved ✓";
