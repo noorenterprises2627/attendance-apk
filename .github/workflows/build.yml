@@ -41,6 +41,22 @@ jobs:
       - name: Sync Capacitor
         run: npx cap sync android
 
+      - name: Add camera & location permissions
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q "android.permission.CAMERA" "$M" || sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n</manifest>#' "$M"
+
+      - name: Set app icon
+        run: |
+          R=android/app/src/main/res
+          for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+            d=${pair%%:*}; sz=${pair##*:}
+            mkdir -p "$R/mipmap-$d"
+            convert icon.png -resize ${sz}x${sz} "$R/mipmap-$d/ic_launcher.png"
+            convert icon.png -resize ${sz}x${sz} "$R/mipmap-$d/ic_launcher_round.png"
+          done
+          rm -f "$R"/mipmap-anydpi-v26/*.xml || true
+
       - name: Build debug APK
         run: |
           cd android
