@@ -43,8 +43,8 @@
   .scanline{position:absolute;left:6%;right:6%;height:2px;background:#22C55E;box-shadow:0 0 10px #22C55E;animation:sl 1.8s ease-in-out infinite alternate}
   @keyframes sl{from{top:14%}to{top:84%}}
   nav{background:#fff;border-top:1px solid var(--line);display:grid;grid-auto-flow:column;grid-auto-columns:1fr;height:64px;flex-shrink:0}
-  nav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;text-decoration:none;color:var(--muted);font-size:12px;border:none;background:none}
-  nav a.on{color:var(--teal);font-weight:600}
+  nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;text-decoration:none;color:var(--muted);font-size:12px;border:none;background:none;font-family:inherit;padding:0;cursor:pointer}
+  nav button.on{color:var(--teal);font-weight:600}
   /* confirmation overlay */
   #ok{position:fixed;inset:0;background:var(--teal-d);z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px;color:#fff;text-align:center}
   .ring{position:absolute;width:210px;height:210px;border-radius:50%;background:#22C55E;animation:ring 1.5s ease-out infinite}
@@ -56,11 +56,12 @@
   @keyframes rot{to{transform:rotate(360deg)}}
   @keyframes toastin{from{transform:translateY(20px);opacity:0}to{transform:translateY(0);opacity:1}}
   a.link{color:var(--teal);font-weight:600;font-size:13px}
+  .linkbtn{color:var(--teal);font-weight:600;font-size:13px;background:none;border:none;padding:0;font-family:inherit;cursor:pointer;text-align:left}
 </style>
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a10</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a11</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -208,7 +209,7 @@ function empShell(active,inner){
   const scroll=$(`<div class="col" style="flex:1;overflow-y:auto"></div>`);scroll.append(inner);wrap.append(scroll);
   const tabs=[["scan","Scan"],["today","Today"],["month","My month"]];
   const nav=$(`<nav></nav>`);
-  tabs.forEach(([k,l])=>{const a=$(`<a class="${k===active?'on':''}">${l}</a>`);a.onclick=()=>({scan:empScanner,today:empToday,month:empMonth}[k])();nav.append(a);});
+  tabs.forEach(([k,l])=>{const a=$(`<button class="${k===active?'on':''}">${l}</button>`);a.onclick=()=>({scan:empScanner,today:empToday,month:empMonth}[k])();nav.append(a);});
   wrap.append(nav);app.append(wrap);
 }
 function empScanner(){
@@ -418,7 +419,7 @@ function ownerShell(active,inner){
   const scroll=$(`<div class="col" style="flex:1;overflow:auto"></div>`);scroll.append(inner);wrap.append(scroll);
   const tabs=[["live","Live"],["daily","Daily"],["report","Report"],["people","People"],["set","Settings"]];
   const nav=$(`<nav></nav>`);
-  tabs.forEach(([k,l])=>{const a=$(`<a class="${k===active?'on':''}">${l}</a>`);a.onclick=()=>({live:ownerLive,daily:ownerDaily,report:ownerReport,people:ownerPeople,set:ownerSettings}[k])();nav.append(a);});
+  tabs.forEach(([k,l])=>{const a=$(`<button class="${k===active?'on':''}">${l}</button>`);a.onclick=()=>({live:ownerLive,daily:ownerDaily,report:ownerReport,people:ownerPeople,set:ownerSettings}[k])();nav.append(a);});
   wrap.append(nav);app.append(wrap);
 }
 function ownerLive(){
@@ -464,7 +465,7 @@ function ownerDaily(){
           <div class="row" style="justify-content:space-between"><b>${arr[0].name}</b><b>${Math.floor(worked/3600000)}h ${Math.round(worked%3600000/60000)}m</b></div>
           <span class="muted" style="font-size:12px">${arrTxt}${outTxt}</span>
           <div class="row" style="gap:6px;flex-wrap:wrap">${chips}</div>
-          <div class="row" style="gap:10px"><span class="tag" style="background:${far?'#FEE2E2':'#E6F2EF'};color:${far?'#991B1B':'#0F766E'}">${arr.some(x=>x.distM!=null)?'GPS up to '+Math.max(...arr.map(x=>x.distM||0))+' m'+(far?' ⚑':''):'no GPS'}</span><a class="link" data-ph>View scan photos</a></div>
+          <div class="row" style="gap:10px"><span class="tag" style="background:${far?'#FEE2E2':'#E6F2EF'};color:${far?'#991B1B':'#0F766E'}">${arr.some(x=>x.distM!=null)?'GPS up to '+Math.max(...arr.map(x=>x.distM||0))+' m'+(far?' ⚑':''):'no GPS'}</span><button class="linkbtn" data-ph>View scan photos</button></div>
           <div class="col" data-photos style="gap:8px"></div>
         </div>`);
         c.querySelector("[data-ph]").onclick=async()=>{const box=c.querySelector("[data-photos]");if(box.childElementCount){box.innerHTML="";return;}box.innerHTML='<div class="muted" style="font-size:12px">Loading photos…</div>';const out=[];for(const t of arr){try{const pd=await photosRef.doc(t.id).get();if(pd.exists&&pd.data().photo)out.push({t,photo:pd.data().photo});}catch(e){}}box.innerHTML="";if(!out.length){box.append($(`<div class="muted" style="font-size:12px">No photos saved for this day.</div>`));return;}out.forEach(({t,photo})=>{const im=new Image();im.src=photo;im.style.cssText="width:100%;border-radius:10px";box.append(im);box.append($(`<div class="muted" style="font-size:11px">${t.type} ${hhmm(t.ts)}${t.distM!=null?' · '+t.distM+' m':''}</div>`));});};
@@ -508,7 +509,7 @@ function ownerReport(){
         const onTime=Math.max(0,present-late);
         const absent=Math.max(0,workDays-present);
         const hrs=Math.floor(worked/3600000)+"h "+Math.round(worked%3600000/60000)+"m";
-        html+=`<tr style="text-align:center;border-top:1px solid #EEF2F0"><td style="text-align:left;padding:8px 0"><a class="link" data-uid="${uid}">${u.name}</a></td><td>${onTime}</td><td>${late}</td><td>${early}</td><td>${absent}</td><td>${hrs}</td></tr>`;
+        html+=`<tr style="text-align:center;border-top:1px solid #EEF2F0"><td style="text-align:left;padding:8px 0"><button class="linkbtn" data-uid="${uid}">${u.name}</button></td><td>${onTime}</td><td>${late}</td><td>${early}</td><td>${absent}</td><td>${hrs}</td></tr>`;
         CACHE.push([u.name,onTime,late,early,absent,hrs]);});
       tbl.innerHTML=html+"</table><div class='muted' style='font-size:11px;padding-top:6px'>Working days so far: "+workDays+" (excl. weekly off & holidays)</div>"+(CACHE.length?"":"<div class='muted'>No data.</div>");
       tbl.querySelectorAll("[data-uid]").forEach(a=>{a.onclick=()=>exportEmployee(a.getAttribute("data-uid"),m);});
