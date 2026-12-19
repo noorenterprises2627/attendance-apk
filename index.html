@@ -62,7 +62,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a13</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a14</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -72,6 +72,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="native.js" onerror="void 0"></script>
 <script>
 /* ============================================================
@@ -113,6 +114,7 @@ const dayKey=(d=new Date())=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart
 const hhmm=(ts)=>{const d=ts&&ts.toDate?ts.toDate():new Date(ts);let h=d.getHours(),m=d.getMinutes(),ap=h>=12?"PM":"AM";h=h%12||12;return h+":"+String(m).padStart(2,"0")+" "+ap;};
 function clearSubs(){UNSUB.forEach(u=>{try{u()}catch(e){}});UNSUB=[];}
 function fmtMin(m){return m>=60?(Math.floor(m/60)+"h "+(m%60)+"m"):(m+"m");}
+function fmtHrs(ms){return Math.floor(ms/3600000)+"h "+Math.round(ms%3600000/60000)+"m";}
 function earlyMin(ts){if(!SETTINGS||!SETTINGS.closeTime)return 0;const p=SETTINGS.closeTime.split(":").map(Number);const d=(ts&&ts.toDate)?ts.toDate():new Date(ts);const close=new Date(d);close.setHours(p[0],p[1],0,0);const m=Math.round((close-d)/60000);return m>0?m:0;}
 
 /* ---------- distance (metres) ---------- */
@@ -538,13 +540,40 @@ function ownerReport(){
   mk.onchange=load;load();
   async function exportEmployee(uid,m){
     const r=RAW[uid];if(!r)return;
-    const rows=[...r.list].sort((a,b)=>a.ts-b.ts);
-    let csv="Date,Day,In/Out,Time,GPS (m),Status\n";
+    const list=[...r.list].sort((a,b)=>a.ts-b.ts);
     const dn=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
-    rows.forEach(t=>{const d=new Date(t.ts);csv+=`${t.day},${dn[d.getDay()]},${t.type},${hhmm(t.ts)},${t.distM!=null?t.distM:""},${t.rejected?"REJECTED":"ok"}\n`;});
-    const fname=(r.name||"employee").replace(/[^a-z0-9]+/gi,"-")+"-"+m+".csv";
-    if(window.CapNative&&window.CapNative.saveShare){ const ok=await window.CapNative.saveShare(fname,csv); if(ok)return; }
-    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=fname;a.click();
+    const byDay={};list.forEach(t=>{(byDay[t.day]=byDay[t.day]||[]).push(t);});
+    const daily=[["Date","Day","Arrived","Last out","Worked","Late","Left early","All taps","Rejected"]];
+    let onTime=0,late=0,early=0,workedMs=0,present=0;
+    Object.keys(byDay).sort().forEach(day=>{
+      const all=byDay[day];const valid=all.filter(x=>!x.rejected);
+      const d=new Date(day+"T00:00:00");
+      const firstIn=valid.find(x=>x.type==="IN");
+      const lastOut=[...valid].reverse().find(x=>x.type==="OUT");
+      let w=0;for(let i=0;i<valid.length-1;i+=2){if(valid[i].type==="IN"&&valid[i+1].type==="OUT")w+=valid[i+1].ts-valid[i].ts;}
+      const lateFlag=valid.some(x=>x.lateMin>0);const em=lastOut?earlyMin(lastOut.ts):0;
+      const taps=all.map(t=>t.type+" "+hhmm(t.ts)+(t.rejected?" (rejected)":"")).join(", ");
+      const rejN=all.length-valid.length;
+      if(valid.length){present++;if(lateFlag)late++;else onTime++;if(em>0)early++;workedMs+=w;}
+      daily.push([day,dn[d.getDay()],firstIn?hhmm(firstIn.ts):"",lastOut?hhmm(lastOut.ts):"",fmtHrs(w),lateFlag?"Yes":"",em>0?fmtMin(em):"",taps,rejN||""]);
+    });
+    const workDays=workingDaysInMonth(m);const absent=Math.max(0,workDays-present);
+    const summary=[["Employee",r.name],["Month",m],["On time (days)",onTime],["Late (days)",late],["Left early (days)",early],["Absent (days)",absent],["Total hours",fmtHrs(workedMs)],["Working days so far",workDays]];
+    const base=(r.name||"employee").replace(/[^a-z0-9]+/gi,"-")+"-"+m;
+    if(window.XLSX){
+      const wb=XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(summary),"Summary");
+      XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(daily),"Daily");
+      const b64=XLSX.write(wb,{type:"base64",bookType:"xlsx"});
+      if(window.CapNative&&window.CapNative.saveShareB64){const ok=await window.CapNative.saveShareB64(base+".xlsx",b64);if(ok)return;}
+      const bin=atob(b64),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+      const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));a.download=base+".xlsx";a.click();return;
+    }
+    // offline fallback: one CSV with both sections
+    const q=c=>{c=""+c;return c.includes(",")?'"'+c+'"':c;};
+    let csv="MONTHLY SUMMARY\n"+summary.map(x=>x.map(q).join(",")).join("\n")+"\n\nDAILY DETAIL\n"+daily.map(x=>x.map(q).join(",")).join("\n");
+    if(window.CapNative&&window.CapNative.saveShare){const ok=await window.CapNative.saveShare(base+".csv",csv);if(ok)return;}
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=base+".csv";a.click();
   }
   document.getElementById("csv").onclick=async()=>{
     let csv="Name,On time,Late,Left early,Absent,Hours\n"+CACHE.map(r=>r.join(",")).join("\n");
@@ -626,7 +655,8 @@ function ownerSettings(){
     <div id="smsg" class="muted" style="font-size:13px"></div>
     <div class="card col" style="gap:10px;border:1px solid #FCA5A5">
       <b style="color:#B91C1C">Danger zone</b>
-      <div class="muted" style="font-size:13px">Deletes ALL attendance records, photos and GPS for every employee. Cannot be undone.</div>
+      <div class="muted" style="font-size:13px">Deletes attendance records, photos and GPS. Cannot be undone.</div>
+      <button class="btn ghost" id="delprev" style="border-color:#FCA5A5;color:#B91C1C">Delete last month's data</button>
       <button class="btn" id="delall" style="background:#B91C1C">Delete all attendance data</button>
       <div id="delmsg" style="font-size:13px"></div>
     </div>
@@ -667,6 +697,23 @@ function ownerSettings(){
       dm.style.color="#166534";dm.textContent="All attendance data deleted ("+total+" records).";
     }catch(e){dm.style.color="var(--red)";dm.textContent="Error: "+e.message;}
     g("delall").disabled=false;
+  };
+  g("delprev").onclick=async()=>{
+    const d=new Date();const pm=new Date(d.getFullYear(),d.getMonth()-1,1);
+    const pmKey=pm.getFullYear()+"-"+String(pm.getMonth()+1).padStart(2,"0");
+    if(!window.confirm("Delete all attendance data for last month ("+pmKey+")? Only that month is removed. This cannot be undone."))return;
+    const dm=g("delmsg");dm.style.color="var(--muted)";g("delprev").disabled=true;g("delall").disabled=true;
+    try{
+      const snap=await scansRef.get();const ids=[];snap.forEach(x=>{if((x.data().day||"").startsWith(pmKey))ids.push(x.id);});
+      let total=0;
+      for(let i=0;i<ids.length;i+=200){
+        const chunk=ids.slice(i,i+200);const batch=db.batch();
+        chunk.forEach(id=>{batch.delete(scansRef.doc(id));batch.delete(photosRef.doc(id));});
+        await batch.commit();total+=chunk.length;dm.textContent="Deleting… "+total;
+      }
+      dm.style.color="#166534";dm.textContent=total?("Last month ("+pmKey+") deleted — "+total+" records."):("Nothing found for last month ("+pmKey+").");
+    }catch(e){dm.style.color="var(--red)";dm.textContent="Error: "+e.message;}
+    g("delprev").disabled=false;g("delall").disabled=false;
   };
 }
 </script>
