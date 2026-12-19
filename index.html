@@ -62,7 +62,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a17</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a18</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -463,13 +463,17 @@ function ownerShell(active,inner){
   tabs.forEach(([k,l])=>{const a=$(`<button class="${k===active?'on':''}">${l}</button>`);a.onclick=()=>({live:ownerLive,daily:ownerDaily,report:ownerReport,people:ownerPeople,set:ownerSettings}[k])();nav.append(a);});
   wrap.append(nav);app.append(wrap);
 }
+const APPROVING=new Set();
 async function approveRequest(r){
+  if(APPROVING.has(r.id))return;   // ignore repeat taps while this one is in flight
+  APPROVING.add(r.id);
   const p=(r.time||"00:00").split(":").map(Number);
   const dt=new Date(r.day+"T00:00:00");dt.setHours(p[0],p[1],0,0);const ts=dt.getTime();
   let lateMin=0;
   if(r.type==="IN"&&SETTINGS&&SETTINGS.openTime){const[oh,om]=SETTINGS.openTime.split(":").map(Number);const open=new Date(dt);open.setHours(oh,om,0,0);lateMin=Math.max(0,Math.round((ts-open)/60000)-(SETTINGS.lateAfterMin||0));}
   try{
-    await scansRef.add({uid:r.uid,name:r.name,type:r.type,ts,day:r.day,lat:null,lng:null,acc:null,distM:null,lateMin,manual:true});
+    // deterministic id → approving the same request can never create duplicate scans
+    await scansRef.doc("req_"+r.id).set({uid:r.uid,name:r.name,type:r.type,ts,day:r.day,lat:null,lng:null,acc:null,distM:null,lateMin,manual:true});
     await requestsRef.doc(r.id).update({status:"approved"});
     if(r.day===dayKey()){
       const s=await scansRef.where("uid","==",r.uid).get();const mine=[];s.forEach(d=>{const x={id:d.id,...d.data()};if(x.day===r.day&&!x.rejected)mine.push(x);});
@@ -477,6 +481,7 @@ async function approveRequest(r){
       if(last)await membersRef.doc(r.uid).update({lastDay:r.day,lastType:last.type,lastTs:last.ts});
     }
   }catch(e){}
+  APPROVING.delete(r.id);
 }
 
 /* ---------- notifications ---------- */
@@ -527,8 +532,8 @@ function ownerLive(){
     sreq.innerHTML="";
     arr.forEach(r=>{
       const c=$(`<div class="card col" style="gap:8px;margin-bottom:8px;background:#EFF6FF"><div class="col"><b>${r.name} · missed ${r.type}</b><span class="muted" style="font-size:12px">${r.day} at ${r.time}${r.reason?' — "'+r.reason+'"':''}</span></div><div class="row" style="gap:8px"><button class="btn sm" data-ok>Approve &amp; add</button><button class="btn sm ghost" data-no>Reject</button></div></div>`);
-      c.querySelector("[data-ok]").onclick=()=>approveRequest(r);
-      c.querySelector("[data-no]").onclick=()=>requestsRef.doc(r.id).update({status:"rejected"});
+      c.querySelector("[data-ok]").onclick=()=>{c.querySelectorAll("button").forEach(x=>x.disabled=true);c.querySelector("[data-ok]").textContent="Approving…";approveRequest(r);};
+      c.querySelector("[data-no]").onclick=()=>{c.querySelectorAll("button").forEach(x=>x.disabled=true);requestsRef.doc(r.id).update({status:"rejected"});};
       sreq.append(c);
     });
   }));
