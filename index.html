@@ -57,11 +57,12 @@
   @keyframes toastin{from{transform:translateY(20px);opacity:0}to{transform:translateY(0);opacity:1}}
   a.link{color:var(--teal);font-weight:600;font-size:13px}
   .linkbtn{color:var(--teal);font-weight:600;font-size:13px;background:none;border:none;padding:0;font-family:inherit;cursor:pointer;text-align:left}
+  .chipbtn{border:none;font-family:inherit;cursor:pointer}
 </style>
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a12</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a13</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -366,10 +367,10 @@ function empToday(){
     arr.sort((a,b)=>a.ts-b.ts);
     if(!arr.length){list.innerHTML="<div class='muted' style='padding:8px'>No taps yet today.</div>";return;}
     list.innerHTML="";
-    arr.forEach(t=>{const inC=t.type==="IN";
-      list.append($(`<div class="scan-item row" style="gap:12px;padding:10px 0">
-        <span class="tag" style="background:${inC?'#DCFCE7':'#FEE2E2'};color:${inC?'#166534':'#991B1B'};width:44px;text-align:center">${t.type}</span>
-        <div class="col" style="flex:1"><b>${hhmm(t.ts)}</b><span class="muted" style="font-size:12px">${t.distM!=null?'GPS '+(t.distM>=1000?(t.distM/1000).toFixed(1)+' km':t.distM+' m'):'no GPS'}${t.lateMin>0?' · late '+fmtMin(t.lateMin):''}</span></div>
+    arr.forEach(t=>{const inC=t.type==="IN";const rej=!!t.rejected;
+      list.append($(`<div class="scan-item row" style="gap:12px;padding:10px 0;${rej?'opacity:.5':''}">
+        <span class="tag" style="background:${rej?'#F1F5F9':(inC?'#DCFCE7':'#FEE2E2')};color:${rej?'#94A3B8':(inC?'#166534':'#991B1B')};width:44px;text-align:center">${t.type}</span>
+        <div class="col" style="flex:1"><b style="${rej?'text-decoration:line-through':''}">${hhmm(t.ts)}</b><span class="muted" style="font-size:12px">${rej?'✗ rejected · ':''}${t.distM!=null?'GPS '+(t.distM>=1000?(t.distM/1000).toFixed(1)+' km':t.distM+' m'):'no GPS'}${t.lateMin>0?' · late '+fmtMin(t.lateMin):''}</span></div>
       </div>`));
     });
   }));
@@ -383,7 +384,7 @@ function empMonth(){
   const mk=dayKey().slice(0,7);
   UNSUB.push(scansRef.where("uid","==",ME).onSnapshot(s=>{
     const days={};const all=[];s.forEach(doc=>all.push(doc.data()));all.sort((a,b)=>a.ts-b.ts);
-    all.forEach(t=>{if(!t.day||!t.day.startsWith(mk))return;(days[t.day]=days[t.day]||[]).push(t);});
+    all.forEach(t=>{if(!t.day||!t.day.startsWith(mk)||t.rejected)return;(days[t.day]=days[t.day]||[]).push(t);});
     const S=SETTINGS||{};const offMap={sun:0,mon:1,tue:2,wed:3,thu:4,fri:5,sat:6};
     const off=offMap[(S.weeklyOff||"Sun").slice(0,3).toLowerCase()];const hols=new Set(S.holidays||[]);
     const parts=mk.split("-");const y=+parts[0],m=+parts[1];
@@ -454,24 +455,43 @@ function ownerDaily(){
       const by={};docs.forEach(t=>{(by[t.uid]=by[t.uid]||[]).push(t);});
       rows.innerHTML="";
       if(!Object.keys(by).length){rows.innerHTML="<div class='muted'>No taps that day.</div>";return;}
-      Object.values(by).forEach(arr=>{let worked=0;for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1].type==="OUT")worked+=arr[i+1].ts-arr[i].ts;}
-        const far=arr.some(x=>x.distM!=null&&SETTINGS&&x.distM>(SETTINGS.radiusM||500));
-        const chips=arr.map(t=>`<span class="tag" style="background:${t.type==='IN'?'#DCFCE7':'#FEE2E2'};color:${t.type==='IN'?'#166534':'#991B1B'}">${t.type} ${hhmm(t.ts)}</span>`).join(" ");
-        const firstIn=arr.find(x=>x.type==="IN");
-        const lastOut=[...arr].reverse().find(x=>x.type==="OUT");
-        const arrTxt=firstIn?("Arrived "+hhmm(firstIn.ts)+(firstIn.lateMin>0?" · late "+fmtMin(firstIn.lateMin):"")):"No IN today";
+      Object.values(by).forEach(arr=>{
+        const valid=arr.filter(x=>!x.rejected);
+        let worked=0;for(let i=0;i<valid.length-1;i+=2){if(valid[i].type==="IN"&&valid[i+1].type==="OUT")worked+=valid[i+1].ts-valid[i].ts;}
+        const far=valid.some(x=>x.distM!=null&&SETTINGS&&x.distM>(SETTINGS.radiusM||500));
+        const chips=arr.map(t=>`<button class="chipbtn tag" data-rej="${t.id}" style="background:${t.rejected?'#F1F5F9':(t.type==='IN'?'#DCFCE7':'#FEE2E2')};color:${t.rejected?'#94A3B8':(t.type==='IN'?'#166534':'#991B1B')};${t.rejected?'text-decoration:line-through;':''}">${t.type} ${hhmm(t.ts)}${t.rejected?' ✗':''}</button>`).join(" ");
+        const firstIn=valid.find(x=>x.type==="IN");
+        const lastOut=[...valid].reverse().find(x=>x.type==="OUT");
+        const arrTxt=firstIn?("Arrived "+hhmm(firstIn.ts)+(firstIn.lateMin>0?" · late "+fmtMin(firstIn.lateMin):"")):"No valid IN";
         const em=lastOut?earlyMin(lastOut.ts):0;const outTxt=lastOut?(" · Last out "+hhmm(lastOut.ts)+(em>0?" · left early "+fmtMin(em):"")):"";
+        const rejN=arr.length-valid.length;
         const c=$(`<div class="card col" style="gap:8px">
           <div class="row" style="justify-content:space-between"><b>${arr[0].name}</b><b>${Math.floor(worked/3600000)}h ${Math.round(worked%3600000/60000)}m</b></div>
-          <span class="muted" style="font-size:12px">${arrTxt}${outTxt}</span>
+          <span class="muted" style="font-size:12px">${arrTxt}${outTxt}${rejN?' · '+rejN+' rejected':''}</span>
           <div class="row" style="gap:6px;flex-wrap:wrap">${chips}</div>
-          <div class="row" style="gap:10px"><span class="tag" style="background:${far?'#FEE2E2':'#E6F2EF'};color:${far?'#991B1B':'#0F766E'}">${arr.some(x=>x.distM!=null)?'GPS up to '+Math.max(...arr.map(x=>x.distM||0))+' m'+(far?' ⚑':''):'no GPS'}</span><button class="linkbtn" data-ph>View scan photos</button></div>
+          <div class="muted" style="font-size:11px">Tap a tag to mark it false (or undo).</div>
+          <div class="row" style="gap:10px"><span class="tag" style="background:${far?'#FEE2E2':'#E6F2EF'};color:${far?'#991B1B':'#0F766E'}">${valid.some(x=>x.distM!=null)?'GPS up to '+Math.max(...valid.map(x=>x.distM||0))+' m'+(far?' ⚑':''):'no GPS'}</span><button class="linkbtn" data-ph>View scan photos</button></div>
           <div class="col" data-photos style="gap:8px"></div>
         </div>`);
-        c.querySelector("[data-ph]").onclick=async()=>{const box=c.querySelector("[data-photos]");if(box.childElementCount){box.innerHTML="";return;}box.innerHTML='<div class="muted" style="font-size:12px">Loading photos…</div>';const out=[];for(const t of arr){try{const pd=await photosRef.doc(t.id).get();if(pd.exists&&pd.data().photo)out.push({t,photo:pd.data().photo});}catch(e){}}box.innerHTML="";if(!out.length){box.append($(`<div class="muted" style="font-size:12px">No photos saved for this day.</div>`));return;}out.forEach(({t,photo})=>{const im=new Image();im.src=photo;im.style.cssText="width:100%;border-radius:10px";box.append(im);box.append($(`<div class="muted" style="font-size:11px">${t.type} ${hhmm(t.ts)}${t.distM!=null?' · '+t.distM+' m':''}</div>`));});};
+        c.querySelectorAll("[data-rej]").forEach(btn=>{btn.onclick=()=>{const id=btn.getAttribute("data-rej");const t=arr.find(x=>x.id===id);if(!t)return;if(t.rejected){setReject(t,false);}else{if(window.confirm("Mark this "+t.type+" at "+hhmm(t.ts)+" as false? It will stay on record but won't count."))setReject(t,true);}};});
+        c.querySelector("[data-ph]").onclick=async()=>{const box=c.querySelector("[data-photos]");if(box.childElementCount){box.innerHTML="";return;}box.innerHTML='<div class="muted" style="font-size:12px">Loading photos…</div>';const out=[];for(const t of arr){try{const pd=await photosRef.doc(t.id).get();if(pd.exists&&pd.data().photo)out.push({t,photo:pd.data().photo});}catch(e){}}box.innerHTML="";if(!out.length){box.append($(`<div class="muted" style="font-size:12px">No photos saved for this day.</div>`));return;}out.forEach(({t,photo})=>{const im=new Image();im.src=photo;im.style.cssText="width:100%;border-radius:10px"+(t.rejected?";opacity:.45":"");box.append(im);box.append($(`<div class="muted" style="font-size:11px">${t.type} ${hhmm(t.ts)}${t.distM!=null?' · '+t.distM+' m':''}${t.rejected?' · ✗ rejected':''}</div>`));const rb=$(`<button class="btn sm ${t.rejected?'ghost':''}" style="${t.rejected?'':'background:#B91C1C'}">${t.rejected?'Un-reject this scan':'Mark this scan false'}</button>`);rb.onclick=()=>{if(t.rejected){setReject(t,false);}else{if(window.confirm("Mark this "+t.type+" at "+hhmm(t.ts)+" as false? It will stay on record but won't count."))setReject(t,true);}};box.append(rb);});};
         rows.append(c);
       });
     });
+  }
+  async function setReject(t,val){
+    try{
+      await scansRef.doc(t.id).update({rejected:val});
+      // if this scan is from today, keep the Live screen's cached state accurate
+      if(t.day===dayKey()){
+        const s=await scansRef.where("uid","==",t.uid).get();
+        const mine=[];s.forEach(d=>{const x={id:d.id,...d.data()};if(x.day===t.day&&!x.rejected)mine.push(x);});
+        mine.sort((a,b)=>a.ts-b.ts);const last=mine[mine.length-1];
+        if(last){await membersRef.doc(t.uid).update({lastDay:t.day,lastType:last.type,lastTs:last.ts});}
+        else{await membersRef.doc(t.uid).update({lastDay:"",lastType:""});}
+      }
+    }catch(e){}
+    load();
   }
   dk.onchange=load;load();
 }
@@ -503,7 +523,7 @@ function ownerReport(){
       s.forEach(d=>{const t=d.data();if(!t.day||!t.day.startsWith(m))return;const u=per[t.uid]=per[t.uid]||{name:t.name,days:{}};(u.days[t.day]=u.days[t.day]||[]).push(t);(RAW[t.uid]=RAW[t.uid]||{name:t.name,list:[]}).list.push(t);});
       CACHE=[];let html=`<table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="color:var(--muted);text-align:center"><th style="text-align:left">Name</th><th>On&nbsp;time</th><th>Late</th><th>Left&nbsp;early</th><th>Absent</th><th>Hours</th></tr>`;
       Object.keys(per).forEach(uid=>{const u=per[uid];let present=0,late=0,early=0,worked=0;
-        Object.values(u.days).forEach(arr=>{present++;if(arr.some(x=>x.lateMin>0))late++;
+        Object.values(u.days).forEach(all=>{const arr=all.filter(x=>!x.rejected);if(!arr.length)return;present++;if(arr.some(x=>x.lateMin>0))late++;
           const lastOut=[...arr].reverse().find(x=>x.type==="OUT");if(lastOut&&earlyMin(lastOut.ts)>0)early++;
           for(let i=0;i<arr.length-1;i+=2){if(arr[i].type==="IN"&&arr[i+1].type==="OUT")worked+=arr[i+1].ts-arr[i].ts;}});
         const onTime=Math.max(0,present-late);
@@ -519,9 +539,9 @@ function ownerReport(){
   async function exportEmployee(uid,m){
     const r=RAW[uid];if(!r)return;
     const rows=[...r.list].sort((a,b)=>a.ts-b.ts);
-    let csv="Date,Day,In/Out,Time,GPS (m)\n";
+    let csv="Date,Day,In/Out,Time,GPS (m),Status\n";
     const dn=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
-    rows.forEach(t=>{const d=new Date(t.ts);csv+=`${t.day},${dn[d.getDay()]},${t.type},${hhmm(t.ts)},${t.distM!=null?t.distM:""}\n`;});
+    rows.forEach(t=>{const d=new Date(t.ts);csv+=`${t.day},${dn[d.getDay()]},${t.type},${hhmm(t.ts)},${t.distM!=null?t.distM:""},${t.rejected?"REJECTED":"ok"}\n`;});
     const fname=(r.name||"employee").replace(/[^a-z0-9]+/gi,"-")+"-"+m+".csv";
     if(window.CapNative&&window.CapNative.saveShare){ const ok=await window.CapNative.saveShare(fname,csv); if(ok)return; }
     const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=fname;a.click();
