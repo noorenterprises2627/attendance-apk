@@ -62,7 +62,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a15</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a17</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -102,6 +102,7 @@ const membersRef = shopRef.collection("members");
 const scansRef = shopRef.collection("scans");
 const secureRef = shopRef.collection("secure").doc("qr");
 const photosRef = shopRef.collection("photos");
+const requestsRef = shopRef.collection("requests");
 let QRTOKEN = null;
 const ADMIN_USERNAME = "admin";                 // the one admin login (not secret; the password is)
 const app2 = firebase.initializeApp(FIREBASE_CONFIG, "secondary"); // used only to create staff logins
@@ -125,7 +126,7 @@ function gps(){if(window.CapNative&&window.CapNative.gps)return window.CapNative
 let MEMB_UNSUB=null;
 auth.onAuthStateChanged(async u=>{
   if(MEMB_UNSUB){MEMB_UNSUB();MEMB_UNSUB=null;}
-  if(!u){ME=null;MEMBER=null;clearSubs();return loginScreen();}
+  if(!u){ME=null;MEMBER=null;stopAdminAlerts();clearSubs();return loginScreen();}
   ME=u.uid;
   const isAdminEmail=(u.email===ADMIN_USERNAME+USER_DOMAIN);
   let mdoc=null;try{mdoc=await membersRef.doc(ME).get();}catch(e){}
@@ -139,7 +140,7 @@ auth.onAuthStateChanged(async u=>{
     if(sig!==lastSig){ lastSig=sig; route(); }   // ignore lastDay/lastType-only updates
   });
 });
-function logout(){if(!window.confirm("Log out of the app?"))return;if(MEMB_UNSUB){MEMB_UNSUB();MEMB_UNSUB=null;}clearSubs();auth.signOut();}
+function logout(){if(!window.confirm("Log out of the app?"))return;if(MEMB_UNSUB){MEMB_UNSUB();MEMB_UNSUB=null;}stopAdminAlerts();clearSubs();auth.signOut();}
 
 function route(){
   clearSubs();
@@ -148,7 +149,9 @@ function route(){
     if(email===ADMIN_USERNAME+USER_DOMAIN) return bootstrapOwner();
     return notAuthorized();
   }
-  if(MEMBER.role==="owner") return ownerLive();
+  if(MEMBER.role==="owner"){ startAdminAlerts(); return ownerLive(); }
+  stopAdminAlerts();
+  empNotifSync();
   return empScanner();
 }
 
@@ -206,7 +209,7 @@ async function addPerson(username,pass,name,role){
 let camStream=null, lastHit=0, camGen=0, scanBusy=false, scanLock=false, scanGenN=0;
 function stopCam(){camGen++;scanGenN++;scanBusy=false;scanLock=false;document.body.classList.remove("scanning");if(window.CapNative&&window.CapNative.stopPreview){try{window.CapNative.stopPreview();}catch(e){}}const v=document.getElementById("cam");if(v){try{v.pause();}catch(e){}v.srcObject=null;}if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null;}}
 function empShell(active,inner){
-  stopCam();
+  stopCam();clearSubs();
   app.innerHTML="";
   const wrap=$(`<div class="col" style="flex:1;overflow:hidden"></div>`);
   const scroll=$(`<div class="col" style="flex:1;overflow-y:auto"></div>`);scroll.append(inner);wrap.append(scroll);
@@ -330,6 +333,8 @@ async function onScan(photo){
     const ref=await scansRef.add({uid:ME,name:MEMBER.name,type,ts:Date.now(),day:today,lat:loc?loc.lat:null,lng:loc?loc.lng:null,acc:loc?loc.acc:null,distM:d,lateMin});
     if(photo){ try{ await photosRef.doc(ref.id).set({photo,uid:ME,ts:Date.now()}); }catch(e){} }
     try{await mref.update({lastDay:today,lastType:type,lastTs:Date.now()});}catch(e){}
+    MEMBER.lastDay=today;MEMBER.lastType=type;MEMBER.lastTs=Date.now();
+    empNotifSync();
     showToast(type,lateMin,d);
   }catch(e){ toastMsg("Save failed, try again","#B91C1C"); }
 }
@@ -362,8 +367,41 @@ function showDone(type,lateMin,d){
   setTimeout(()=>{ok.classList.add("hide");empToday();},1800);
 }
 function empToday(){
-  empShell("today",$(`<div class="pad col" style="gap:12px;overflow:auto"><h1>Today</h1><div id="list" class="card col"></div></div>`));
+  empShell("today",$(`<div class="pad col" style="gap:12px;overflow:auto"><h1>Today</h1><div id="list" class="card col"></div>
+    <button class="btn ghost" id="reqBtn">Request a missed scan</button>
+    <div id="reqForm" class="card col" style="gap:10px;display:none">
+      <b>Missed-scan request</b>
+      <label>Date<input id="rqDate" type="date" value="${dayKey()}" max="${dayKey()}"></label>
+      <label>Type<select id="rqType"><option value="IN">IN (arrival)</option><option value="OUT">OUT (leaving)</option></select></label>
+      <label>Time<input id="rqTime" type="time"></label>
+      <label>Reason<input id="rqReason" placeholder="e.g. phone battery died"></label>
+      <button class="btn" id="rqSend">Send to admin</button>
+      <div id="rqMsg" style="font-size:13px"></div>
+    </div>
+    <div id="reqList" class="col" style="gap:8px"></div></div>`));
   const list=document.getElementById("list");
+  const reqBtn=document.getElementById("reqBtn"),reqForm=document.getElementById("reqForm");
+  reqBtn.onclick=()=>{const show=reqForm.style.display==="none";reqForm.style.display=show?"flex":"none";reqBtn.textContent=show?"Cancel request":"Request a missed scan";};
+  document.getElementById("rqSend").onclick=async()=>{
+    const date=document.getElementById("rqDate").value,type=document.getElementById("rqType").value,time=document.getElementById("rqTime").value,reason=document.getElementById("rqReason").value.trim();
+    const rm=document.getElementById("rqMsg");
+    if(!date||!time){rm.style.color="var(--red)";rm.textContent="Pick a date and time.";return;}
+    document.getElementById("rqSend").disabled=true;
+    try{await requestsRef.add({uid:ME,name:MEMBER.name,day:date,type,time,reason,status:"pending",createdAt:Date.now()});
+      rm.style.color="#166534";rm.textContent="Sent — waiting for admin approval.";
+      reqForm.style.display="none";reqBtn.textContent="Request a missed scan";
+    }catch(e){rm.style.color="var(--red)";rm.textContent="Could not send: "+e.message;}
+    document.getElementById("rqSend").disabled=false;
+  };
+  const reqList=document.getElementById("reqList");
+  UNSUB.push(requestsRef.where("uid","==",ME).onSnapshot(s=>{
+    const arr=[];s.forEach(d=>arr.push(d.data()));arr.sort((a,b)=>b.createdAt-a.createdAt);
+    const recent=arr.slice(0,5);
+    reqList.innerHTML=recent.length?'<div class="muted" style="font-size:12px;padding:2px">Your recent requests</div>':"";
+    recent.forEach(r=>{const col=r.status==="approved"?"#166534":r.status==="rejected"?"#991B1B":"#92400E";
+      reqList.append($(`<div class="card row" style="justify-content:space-between;padding:10px"><div class="col"><b style="font-size:13px">${r.type} · ${r.day} ${r.time}</b><span class="muted" style="font-size:11px">${r.reason||"no reason"}</span></div><span class="tag" style="background:#F1F5F9;color:${col}">${r.status}</span></div>`));
+    });
+  }));
   UNSUB.push(scansRef.where("uid","==",ME).onSnapshot(s=>{
     const today=dayKey();const arr=[];s.forEach(doc=>{const t=doc.data();if(t.day===today)arr.push(t);});
     arr.sort((a,b)=>a.ts-b.ts);
@@ -417,7 +455,7 @@ function empMonth(){
 
 /* ================= OWNER ================= */
 function ownerShell(active,inner){
-  stopCam();app.innerHTML="";
+  stopCam();clearSubs();app.innerHTML="";
   const wrap=$(`<div class="col" style="flex:1;overflow:hidden"></div>`);
   const scroll=$(`<div class="col" style="flex:1;overflow:auto"></div>`);scroll.append(inner);wrap.append(scroll);
   const tabs=[["live","Live"],["daily","Daily"],["report","Report"],["people","People"],["set","Settings"]];
@@ -425,9 +463,75 @@ function ownerShell(active,inner){
   tabs.forEach(([k,l])=>{const a=$(`<button class="${k===active?'on':''}">${l}</button>`);a.onclick=()=>({live:ownerLive,daily:ownerDaily,report:ownerReport,people:ownerPeople,set:ownerSettings}[k])();nav.append(a);});
   wrap.append(nav);app.append(wrap);
 }
+async function approveRequest(r){
+  const p=(r.time||"00:00").split(":").map(Number);
+  const dt=new Date(r.day+"T00:00:00");dt.setHours(p[0],p[1],0,0);const ts=dt.getTime();
+  let lateMin=0;
+  if(r.type==="IN"&&SETTINGS&&SETTINGS.openTime){const[oh,om]=SETTINGS.openTime.split(":").map(Number);const open=new Date(dt);open.setHours(oh,om,0,0);lateMin=Math.max(0,Math.round((ts-open)/60000)-(SETTINGS.lateAfterMin||0));}
+  try{
+    await scansRef.add({uid:r.uid,name:r.name,type:r.type,ts,day:r.day,lat:null,lng:null,acc:null,distM:null,lateMin,manual:true});
+    await requestsRef.doc(r.id).update({status:"approved"});
+    if(r.day===dayKey()){
+      const s=await scansRef.where("uid","==",r.uid).get();const mine=[];s.forEach(d=>{const x={id:d.id,...d.data()};if(x.day===r.day&&!x.rejected)mine.push(x);});
+      mine.sort((a,b)=>a.ts-b.ts);const last=mine[mine.length-1];
+      if(last)await membersRef.doc(r.uid).update({lastDay:r.day,lastType:last.type,lastTs:last.ts});
+    }
+  }catch(e){}
+}
+
+/* ---------- notifications ---------- */
+function atTimeOn(base,hm,addMin){const p=(hm||"00:00").split(":").map(Number);const d=new Date(base);d.setHours(p[0],p[1],0,0);if(addMin)d.setTime(d.getTime()+addMin*60000);return d;}
+async function empNotifSync(){
+  if(!(window.CapNative&&window.CapNative.scheduleLocal))return;
+  try{window.CapNative.notifyPerms&&await window.CapNative.notifyPerms();}catch(e){}
+  const S=SETTINGS||{};if(!S.openTime||!S.closeTime)return;
+  const offMap={sun:0,mon:1,tue:2,wed:3,thu:4,fri:5,sat:6};
+  const off=offMap[(S.weeklyOff||"Sun").slice(0,3).toLowerCase()];const hols=new Set(S.holidays||[]);
+  const inIds=[];for(let i=0;i<7;i++)inIds.push(210+i);
+  try{await window.CapNative.cancelLocal([...inIds,310]);}catch(e){}
+  const today=dayKey();const md=MEMBER||{};const markedInToday=(md.lastDay===today);const currentlyIn=(md.lastDay===today&&md.lastType==="IN");
+  const now=Date.now();const items=[];
+  for(let i=0;i<7;i++){
+    const d=new Date();d.setDate(d.getDate()+i);const key=dayKey(d);
+    if((d.getDay()===off)||hols.has(key))continue;
+    if(i===0&&markedInToday)continue;
+    const at=atTimeOn(d,S.openTime,1);
+    if(at.getTime()<=now+5000)continue;
+    items.push({id:210+i,title:"⏰ Late for work",body:"Open Attendance and scan IN.",at:at.getTime()});
+  }
+  if(currentlyIn){const at=atTimeOn(new Date(),S.closeTime,-10);if(at.getTime()>now+5000)items.push({id:310,title:"Shift ending soon",body:"Don't forget to scan OUT before you leave.",at:at.getTime()});}
+  if(items.length){try{await window.CapNative.scheduleLocal(items);}catch(e){}}
+}
+let ADMIN_ALERT_UNSUB=null,alertSince=0;
+function startAdminAlerts(){
+  if(!(window.CapNative&&window.CapNative.notifyNow))return;
+  try{window.CapNative.notifyPerms&&window.CapNative.notifyPerms();}catch(e){}
+  alertSince=Date.now();
+  if(ADMIN_ALERT_UNSUB){try{ADMIN_ALERT_UNSUB();}catch(e){}}
+  ADMIN_ALERT_UNSUB=scansRef.orderBy("ts","desc").limit(20).onSnapshot(s=>{
+    const docs=[];s.forEach(d=>docs.push(d.data()));
+    docs.filter(t=>t.ts>alertSince&&!t.rejected).sort((a,b)=>a.ts-b.ts).forEach(t=>{
+      alertSince=Math.max(alertSince,t.ts);
+      const dist=t.distM!=null?(t.distM>=1000?(t.distM/1000).toFixed(1)+"km":t.distM+"m"):"";
+      try{window.CapNative.notifyNow((Math.floor(t.ts/1000)%90000)+400,t.name+" marked "+t.type,hhmm(t.ts)+(dist?" · "+dist:""));}catch(e){}
+    });
+  });
+}
+function stopAdminAlerts(){if(ADMIN_ALERT_UNSUB){try{ADMIN_ALERT_UNSUB();}catch(e){}ADMIN_ALERT_UNSUB=null;}}
+
 function ownerLive(){
-  ownerShell("live",$(`<div class="pad col" style="gap:12px"><h1>Live now</h1><div id="pend"></div><div id="stats"></div><div id="ppl" class="card col"></div></div>`));
-  const ppl=document.getElementById("ppl"),pend=document.getElementById("pend"),stats=document.getElementById("stats");
+  ownerShell("live",$(`<div class="pad col" style="gap:12px"><h1>Live now</h1><div id="pend"></div><div id="sreq"></div><div id="stats"></div><div id="ppl" class="card col"></div></div>`));
+  const ppl=document.getElementById("ppl"),pend=document.getElementById("pend"),stats=document.getElementById("stats"),sreq=document.getElementById("sreq");
+  UNSUB.push(requestsRef.where("status","==","pending").onSnapshot(rs=>{
+    const arr=[];rs.forEach(d=>arr.push({id:d.id,...d.data()}));arr.sort((a,b)=>a.createdAt-b.createdAt);
+    sreq.innerHTML="";
+    arr.forEach(r=>{
+      const c=$(`<div class="card col" style="gap:8px;margin-bottom:8px;background:#EFF6FF"><div class="col"><b>${r.name} · missed ${r.type}</b><span class="muted" style="font-size:12px">${r.day} at ${r.time}${r.reason?' — "'+r.reason+'"':''}</span></div><div class="row" style="gap:8px"><button class="btn sm" data-ok>Approve &amp; add</button><button class="btn sm ghost" data-no>Reject</button></div></div>`);
+      c.querySelector("[data-ok]").onclick=()=>approveRequest(r);
+      c.querySelector("[data-no]").onclick=()=>requestsRef.doc(r.id).update({status:"rejected"});
+      sreq.append(c);
+    });
+  }));
   UNSUB.push(membersRef.orderBy("createdAt","asc").onSnapshot(ms=>{
     const today=dayKey();
     pend.innerHTML="";
