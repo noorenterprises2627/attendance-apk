@@ -39,5 +39,12 @@ window.CapNative = {
       await Share.share({ title: name, url: res.uri, dialogTitle: 'Save or share report' });
       return true;
     } catch (e) { return false; }
+  },
+  async saveShareB64(name, b64) {
+    try {
+      const res = await Filesystem.writeFile({ path: name, data: b64, directory: Directory.Cache });
+      await Share.share({ title: name, url: res.uri, dialogTitle: 'Save or share report' });
+      return true;
+    } catch (e) { return false; }
   }
 };
