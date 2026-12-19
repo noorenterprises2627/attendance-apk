@@ -62,7 +62,7 @@
 </head>
 <body>
 <div id="app"><div class="center" style="flex:1"><div class="spin"></div></div></div>
-<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a14</div>
+<div id="ver" style="position:fixed;bottom:2px;right:5px;font-size:9px;color:#9aa;z-index:99;pointer-events:none">apk-a15</div>
 
 <!-- hidden capture canvas -->
 <canvas id="snap" class="hide"></canvas>
@@ -139,7 +139,7 @@ auth.onAuthStateChanged(async u=>{
     if(sig!==lastSig){ lastSig=sig; route(); }   // ignore lastDay/lastType-only updates
   });
 });
-function logout(){if(MEMB_UNSUB){MEMB_UNSUB();MEMB_UNSUB=null;}clearSubs();auth.signOut();}
+function logout(){if(!window.confirm("Log out of the app?"))return;if(MEMB_UNSUB){MEMB_UNSUB();MEMB_UNSUB=null;}clearSubs();auth.signOut();}
 
 function route(){
   clearSubs();
@@ -517,7 +517,7 @@ function workingDaysInMonth(m){
   return n;
 }
 function ownerReport(){
-  ownerShell("report",$(`<div class="pad col" style="gap:12px"><h1>Monthly report</h1><input id="mk" type="month" value="${dayKey().slice(0,7)}"><div class="muted" style="font-size:12px">Tap a name to export that employee's full month (every in/out).</div><div id="tbl" class="card" style="overflow-x:auto"></div><button class="btn" id="csv">Download summary (CSV)</button></div>`));
+  ownerShell("report",$(`<div class="pad col" style="gap:12px"><h1>Monthly report</h1><input id="mk" type="month" value="${dayKey().slice(0,7)}"><div class="muted" style="font-size:12px">Tap a name to export that employee's full month (every in/out).</div><div id="tbl" class="card" style="overflow-x:auto"></div><button class="btn" id="csvd">Download daily summary — all staff (Excel)</button><button class="btn ghost" id="csv">Download totals summary (CSV)</button></div>`));
   const tbl=document.getElementById("tbl"),mk=document.getElementById("mk");let CACHE=[];let RAW={};
   function load(){const m=mk.value;const workDays=workingDaysInMonth(m);
     scansRef.orderBy("ts","asc").get().then(s=>{
@@ -575,6 +575,42 @@ function ownerReport(){
     if(window.CapNative&&window.CapNative.saveShare){const ok=await window.CapNative.saveShare(base+".csv",csv);if(ok)return;}
     const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=base+".csv";a.click();
   }
+  async function exportAllDaily(m){
+    const dn=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+    const recs=[];
+    Object.keys(RAW).forEach(uid=>{
+      const r=RAW[uid];const byDay={};r.list.forEach(t=>{(byDay[t.day]=byDay[t.day]||[]).push(t);});
+      Object.keys(byDay).forEach(day=>{
+        const all=byDay[day].slice().sort((a,b)=>a.ts-b.ts);const valid=all.filter(x=>!x.rejected);
+        const d=new Date(day+"T00:00:00");
+        const firstIn=valid.find(x=>x.type==="IN");const lastOut=[...valid].reverse().find(x=>x.type==="OUT");
+        let w=0;for(let i=0;i<valid.length-1;i+=2){if(valid[i].type==="IN"&&valid[i+1].type==="OUT")w+=valid[i+1].ts-valid[i].ts;}
+        const lateFlag=valid.some(x=>x.lateMin>0);const em=lastOut?earlyMin(lastOut.ts):0;
+        const taps=all.map(t=>t.type+" "+hhmm(t.ts)+(t.rejected?" (rejected)":"")).join(", ");
+        const rejN=all.length-valid.length;
+        recs.push({day,name:r.name,row:[day,dn[d.getDay()],r.name,firstIn?hhmm(firstIn.ts):"",lastOut?hhmm(lastOut.ts):"",fmtHrs(w),lateFlag?"Yes":"",em>0?fmtMin(em):"",taps,rejN||""]});
+      });
+    });
+    recs.sort((a,b)=>a.day<b.day?-1:a.day>b.day?1:(a.name<b.name?-1:1));
+    const rows=[["Date","Day","Employee","Arrived","Last out","Worked","Late","Left early","All taps","Rejected"]];
+    recs.forEach(x=>rows.push(x.row));
+    const totals=[["Name","On time","Late","Left early","Absent","Hours"]].concat(CACHE);
+    const base="attendance-all-staff-"+m;
+    if(window.XLSX){
+      const wb=XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(totals),"Totals");
+      XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(rows),"Daily (all staff)");
+      const b64=XLSX.write(wb,{type:"base64",bookType:"xlsx"});
+      if(window.CapNative&&window.CapNative.saveShareB64){const ok=await window.CapNative.saveShareB64(base+".xlsx",b64);if(ok)return;}
+      const bin=atob(b64),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+      const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}));a.download=base+".xlsx";a.click();return;
+    }
+    const q=c=>{c=""+c;return c.includes(",")?'"'+c+'"':c;};
+    let csv="DAILY — ALL STAFF\n"+rows.map(x=>x.map(q).join(",")).join("\n");
+    if(window.CapNative&&window.CapNative.saveShare){const ok=await window.CapNative.saveShare(base+".csv",csv);if(ok)return;}
+    const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));a.download=base+".csv";a.click();
+  }
+  document.getElementById("csvd").onclick=()=>exportAllDaily(mk.value);
   document.getElementById("csv").onclick=async()=>{
     let csv="Name,On time,Late,Left early,Absent,Hours\n"+CACHE.map(r=>r.join(",")).join("\n");
     const fname="attendance-summary-"+mk.value+".csv";
@@ -588,7 +624,7 @@ function ownerPeople(){
       <b>Add a person</b>
       <label>Name<input id="pn" placeholder="e.g. Ahmed Khan"></label>
       <label>Username<input id="pu" placeholder="e.g. ahmed"></label>
-      <label>Password (6+ characters)<input id="pp" type="text" placeholder="give them this"></label>
+      <label>Password (6+ characters)<input id="pp" type="text" placeholder="password"></label>
       <label>Role
         <select id="pr"><option value="staff">Employee</option><option value="owner">Admin</option></select>
       </label>
